@@ -77,6 +77,7 @@ var Config = {
   screenResize: 200,
   gameContinueDelay: 400,
   colors: [[255,0,0], [0,255,0], [0,0,255], [0,255,255], [255,0,255]],
+  linkDistance: 40, // farthest two tsums can be apart and still link
   maxChain:3,
   debugLogs: false
 };
@@ -339,67 +340,9 @@ function getDistance(t1, t2) {
   return dx * dx + dy * dy;
 }
 
-function findNearTsum(tsum, tsums) {
-  var minDis = Infinity;
-  var minTsum = null;
-  var idx = -1;
-
-  if (!tsum || !Array.isArray(tsums) || tsums.length === 0) {
-    return { dis: Infinity, tsum: null, idx: -1 };
-  }
-
-  for (var i = 0; i < tsums.length; i++) {
-    var candidate = tsums[i];
-
-    // Skip self-comparison (by reference or unique identifier/position)
-    if (candidate === tsum || (candidate.x === tsum.x && candidate.y === tsum.y)) {
-      continue;
-    }
-
-    var dis = getDistance(tsum, candidate);
-    if (dis < minDis) {
-      minDis = dis;
-      minTsum = candidate;
-      idx = i;
-    }
-  }
-
-  var finalDistance = minDis === Infinity ? Infinity : Math.sqrt(minDis);
-  return { dis: finalDistance, tsum: minTsum, idx: idx };
-}
 
 
 
-function calculateNearTsumPaths(tsum, ts) {
-  // 1. Include the starting tsum in the path
-  var path = [tsum]; 
-  var tsums = ts.slice(); // copy array
-
-  // 2. Remove the starting tsum from candidate list so it isn't matched again
-  var initialIdx = tsums.indexOf(tsum);
-  if (initialIdx !== -1) {
-    tsums.splice(initialIdx, 1);
-  }
-
-  while(true) {
-    // Stop if we have reached the maximum path length limit
-    if (path.length >= Config.maxChain) {
-      break;
-    }
-
-    var result = findNearTsum(tsum, tsums);
-    var minDis = result.dis;
-    var minTsum = result.tsum;
-    var minIdx = result.idx;
-    if (minIdx === -1 || minDis > Config.tsumWidth * 2.8) {
-      break;
-    }
-    tsum = minTsum;
-    tsums.splice(minIdx, 1);
-    path.push(tsum);
-  }
-  return path;
-}
 
 function calculatePathCenter(path) {
   var cx = 0;
@@ -412,81 +355,82 @@ function calculatePathCenter(path) {
 }
 
 
-function calculatePaths(board, logs) {
-  var tsumsGrouped = {};
-  var tsumList = Array.isArray(board) ? board : Object.keys(board).map(function(k) { return board[k]; });
-
-  // 1. Group pieces by type (tsumIdx)
-  for (var i = 0; i < tsumList.length; i++) {
-    var tsum = tsumList[i];
-    if (!tsum) continue;
-    var idx = tsum.tsumIdx;
-    (tsumsGrouped[idx] = tsumsGrouped[idx] || []).push(tsum);
+// Longest chain through a group, always stepping to the tsum with the fewest
+// other ways out so that dead ends are used up first.
+function findLongestChain(group) {
+  var maxDis2 = Config.linkDistance * Config.linkDistance;
+  var n = group.length;
+  var near = [];
+  var i, j, k;
+  for (i = 0; i < n; i++) {
+    near.push([]);
   }
-
-  var paths = [];
-  var seenPathKeys = {};
-
-  // 2. Search paths for each group
-  for (var tsumIdx in tsumsGrouped) {
-    if (!Object.prototype.hasOwnProperty.call(tsumsGrouped, tsumIdx)) continue;
-    var group = tsumsGrouped[tsumIdx];
-
-    if (group.length < 3) continue;
-
-    for (var j = 0; j < group.length; j++) {
-      var item = group[j];
-      var path = calculateNearTsumPaths(item, group);
-
-      if (path && path.length > 2) {
-        var pathKey = getCanonicalPathKey(path);
-
-        if (!seenPathKeys[pathKey]) {
-          seenPathKeys[pathKey] = true;
-          paths.push(path);
-        }
+  for (i = 0; i < n; i++) {
+    for (j = i + 1; j < n; j++) {
+      var d = getDistance(group[i], group[j]);
+      if (d <= maxDis2) {
+        near[i].push({idx: j, dis: d});
+        near[j].push({idx: i, dis: d});
       }
     }
   }
 
-  // 3. Sort paths descending by length
-  paths.sort(function(a, b) {
-    return b.length - a.length;
-  });
-
-
-  if (ts.debug) {
-    if (typeof debug === 'function' && logs && logs.calculatedPath) {
-      debug(logs.calculatedPath, paths.length);
-    }
-
-    // Log detailed breakdown of each path
-    for (var p = 0; p < paths.length; p++) {
-      var currentPath = paths[p];
-      var pathDetails = currentPath.map(function(node) {
-        // Map coordinates or identifiers depending on the object shape
-        if (node && node.x !== undefined && node.y !== undefined) {
-          return "(" + node.x + "," + node.y + ")";
+  var best = [];
+  for (var start = 0; start < n; start++) {
+    var used = {};
+    used[start] = true;
+    var chain = [start];
+    var cur = start;
+    while (chain.length < Config.maxChain) {
+      var next = -1, nextFree = Infinity, nextDis = Infinity;
+      for (j = 0; j < near[cur].length; j++) {
+        var cand = near[cur][j];
+        if (used[cand.idx]) { continue; }
+        var free = 0;
+        var around = near[cand.idx];
+        for (k = 0; k < around.length; k++) {
+          if (!used[around[k].idx]) { free++; }
         }
-        return node.tsumIdx !== undefined ? "idx:" + node.tsumIdx : JSON.stringify(node);
-      }).join(" -> ");
+        if (free < nextFree || (free === nextFree && cand.dis < nextDis)) {
+          next = cand.idx;
+          nextFree = free;
+          nextDis = cand.dis;
+        }
+      }
+      if (next === -1) { break; }
+      used[next] = true;
+      chain.push(next);
+      cur = next;
+    }
+    if (chain.length > best.length) { best = chain; }
+  }
+  return best.map(function(idx) { return group[idx]; });
+}
 
-      log("Path #" + (p + 1) + " (Length " + currentPath.length + "): " + pathDetails);
+// Chains that share no tsum. A tsum is gone once it is linked, so a second
+// chain through it is a wasted drag.
+function calculatePaths(board, logs) {
+  var groups = {};
+  for (var i = 0; i < board.length; i++) {
+    var idx = board[i].tsumIdx;
+    (groups[idx] = groups[idx] || []).push(board[i]);
+  }
+
+  var paths = [];
+  for (var key in groups) {
+    var rest = groups[key];
+    while (rest.length >= 3) {
+      var chain = findLongestChain(rest);
+      if (chain.length < 3) { break; }
+      paths.push(chain);
+      rest = rest.filter(function(t) { return chain.indexOf(t) === -1; });
     }
   }
+  paths.sort(function(a, b) { return b.length - a.length; });
+  if (ts.debug && logs) { debug(logs.calculatedPath, paths.length); }
   return paths;
 }
 
-function getCanonicalPathKey(path) {
-  var ids = path.map(function(p) {
-    return (p.id !== undefined ? p.id : (p.x + ',' + p.y));
-  });
-  
-  var forwardKey = ids.join('-');
-  var reverseKey = ids.slice().reverse().join('-');
-
-  return forwardKey < reverseKey ? forwardKey : reverseKey;
-}
 
 function convertTo2DArray(arr, size) {
   var result = [];
@@ -1789,10 +1733,6 @@ Tsum.prototype.scanBoardQuick = function() {
   tcs.sort(function(a, b) { return a.points.length > b.points.length ? -1: 1; });
   var board = [];
   for(var i in tcs) {
-    // The four biggest groups: all types with the 5>4 item, four of the five without it.
-    if (i >= 4) {
-      break;
-    }
     var tc = tcs[i];
     for (var j in tc.points) {
       var p = tc.points[j];
@@ -1859,7 +1799,9 @@ Tsum.prototype.taskPlayGameQuick = function() {
     }
     debug(this.logs.calculationPathStart);
     var paths = calculatePaths(board, this.logs);
-    paths = paths.splice(0, 6);
+    // Top ones first: whatever falls into the gap then comes from above, and
+    // the chains still waiting below stay where they were seen.
+    paths = paths.splice(0, 6).sort(function(a, b) { return a[0].y - b[0].y; });
     //var isBubble = this.link(paths);
     // Catch a gauge that filled during the scan/calculation above before linking.
     this.maybeAutoTapSkill(board);

@@ -8,7 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 - Recognize the new pause menu (with the rotation switch) and tap its continue button. "Pause when calculating" got stuck on it before.
-- With the 5>4 item, link all four Tsum types instead of only three.
+- Link every recognized Tsum type instead of leaving the smallest one out.
+- Find longer chains and never drag through a Tsum an earlier chain already cleared.
 - Special screen ratio: black Tsums are no longer mistaken for the letterbox bars; falls back to the centered offset if the detected area is implausible.
 
 ## [V87] - 2026-10-10
