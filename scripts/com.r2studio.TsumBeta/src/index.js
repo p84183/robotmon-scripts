@@ -1789,7 +1789,8 @@ Tsum.prototype.scanBoardQuick = function() {
   tcs.sort(function(a, b) { return a.points.length > b.points.length ? -1: 1; });
   var board = [];
   for(var i in tcs) {
-    if (i >= this.tsumCount - 1) {
+    // The four biggest groups: all types with the 5>4 item, four of the five without it.
+    if (i >= 4) {
       break;
     }
     var tc = tcs[i];
