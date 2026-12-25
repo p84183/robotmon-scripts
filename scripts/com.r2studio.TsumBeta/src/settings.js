@@ -67,15 +67,6 @@ var settings = [
             default: false
         },
         {
-            key: 'manualOffsetY',
-            title: 'Manual Board Y Offset (px, + moves board detection down)',
-            title_zh_TW: '手動微調棋盤Y偏移(px,正值往下修正)',
-            default: 0,
-            step: 5,
-            max: 200,
-            min: -200
-        },
-        {
             key: 'autoLaunchApp',
             title: 'Auto Launch Tsum App',
             title_zh_TW: '自動開啟 Tsum App',

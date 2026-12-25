@@ -2788,8 +2788,6 @@ function start(settings) {
   ts = new Tsum(settings['jpVersion'], settings['specialScreenRatio'], settings['langTaiwan'] ? LogsTW : Logs);
   ts.settings = settings
   log(ts.logs.start);
-  // Manual fine-tune (in 1080px-wide game pixels) for the board's Y position.
-  ts.playOffsetY += (settings['manualOffsetY'] || 0) * ts.captureGameRatio;
   ts.debug = settings['debugGame'];
   if (settings['bonus5to4']) {
     ts.tsumCount = 4;
