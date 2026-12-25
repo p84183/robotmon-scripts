@@ -1065,14 +1065,13 @@ Tsum.prototype.link = function(paths, board) {
       isBubble = true;
     }
     this.linkTsums(path);
-    // Pop whatever the last scan saw the moment a long chain lands
-    //if (path.length >= GameBubbleConfig.minChainForPop) {
-    this.popGameBubbles();
-    //}
     // Linking a full batch of chains can take several seconds; check between
     // chains so a gauge that fills mid-batch fires right away.
     this.maybeAutoTapSkill(board);
   }
+  // Bubbles last: one takes the tsums around it along, and the chains of this
+  // scan that ran through them would be lost.
+  this.popGameBubbles();
   return isBubble;
 }
 
