@@ -417,6 +417,18 @@ var Page = {
     back: {x: 331, y: 1080},
     next: {x: 561, y: 1422}
   },
+  GamePauseRotation: { // pause menu with the rotation switch, continue button is below the panel
+    name: 'GamePause',
+    colors: [
+      {x: 160, y: 1225, r: 247, g: 186, b:  16, match: true, threshold: 80}, // restart button
+      {x: 900, y: 1225, r: 247, g: 178, b:  16, match: true, threshold: 80}, // home button
+      {x: 540, y: 1585, r: 247, g: 186, b:  16, match: true, threshold: 80}, // top of the continue button
+      {x: 300, y:  650, r: 247, g: 251, b: 247, match: true, threshold: 80}, // white title band
+      {x: 540, y: 1390, r:  25, g: 190, b: 222, match: true, threshold: 80}  // panel below the buttons
+    ],
+    back: {x: 540, y: 1654},
+    next: {x: 540, y: 1654}
+  },
   GamePlaying480x800: {
     name: 'GamePlaying',
     colors: [

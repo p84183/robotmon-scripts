@@ -92,7 +92,7 @@ var Button = {
   gameSkill2: {x: 95, y: 1702},
   gameRand: {x: 985, y: 1652, color: {"a":0,"b":6,"g":180,"r":232}},
   gamePause: {x: 983, y: 322, color: {"a":0,"b":9,"g":188,"r":239}},
-  gameContinue: {x: 540, y: 1342, color: {"a":0,"b":13,"g":175,"r":240}},
+  gameContinue: {x: 540, y: 1654, color: {"a":0,"b":13,"g":175,"r":240}},
   outGameItems: [
     {x: 205, y: 889},    // +Score
     {x: 435, y: 893},    // +Coin
@@ -617,19 +617,30 @@ function classifyTsums(points) {
   return clusters;
 }
 
-function detectOffsetYInGame() {
+// A letterbox row is black across the whole width. Probing a single column is
+// not enough: a black Tsum (e.g. Minnie's ears) at that column looks the same.
+function isBlackRow(img, width, y) {
+  var probes = [0.1, 0.3, 0.5, 0.7, 0.9];
+  for (var i = 0; i < probes.length; i++) {
+    var color = getImageColor(img, Math.floor(width * probes[i]), y);
+    if (!isSameColor({r: 0, g: 0, b: 0}, color, 6)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Returns the game's Y offset, or defaultOffsetY when the detected bars do not
+// enclose a plausible (roughly 16:9) game area.
+function detectOffsetYInGame(defaultOffsetY) {
   var img = getScreenshot();
-  // var img = openImage('/sdcard/img2.jpg');
   var size = getImageSize(img);
   console.log('deviceW', size.width, 'deviceH', size.height);
   var centerY = Math.floor(size.height / 2);
 
-  // find top black
-  var topBlackY = 0;
+  var topBlackY = -1;
   for (var y = centerY; y >= 0; y--) {
-    var color = getImageColor(img, size.width*0.9, y);
-    if (isSameColor({r: 0, g: 0, b: 0}, color, 6)) {
-      // black color found
+    if (isBlackRow(img, size.width, y)) {
       topBlackY = y;
       break;
     }
@@ -638,17 +649,22 @@ function detectOffsetYInGame() {
 
   var bottomBlackY = size.height;
   for (y = centerY; y < size.height; y++) {
-    color = getImageColor(img, size.width*0.9, y);
-    if (isSameColor({r: 0, g: 0, b: 0}, color, 6)) {
-      // black color found
+    if (isBlackRow(img, size.width, y)) {
       bottomBlackY = y;
       break;
     }
   }
   console.log('bottomBlackY', bottomBlackY);
-  console.log('screenHeight', bottomBlackY - topBlackY + 1);
   releaseImage(img);
-  return -topBlackY;
+
+  var gameHeight = bottomBlackY - topBlackY - 1;
+  console.log('screenHeight', gameHeight);
+  var expectedHeight = size.width * 16 / 9;
+  if (Math.abs(gameHeight - expectedHeight) > expectedHeight * 0.03) {
+    console.log('detected game area is implausible, using default offset', defaultOffsetY);
+    return defaultOffsetY;
+  }
+  return -(topBlackY + 1);
 }
 
 // Tsum struct
@@ -761,7 +777,7 @@ Tsum.prototype.init = function(detect) {
     this.gameWidth = this.screenWidth;
     this.gameHeight = this.gameWidth * 1.5;
     this.gameOffsetX = 0;
-    this.gameOffsetY = detectOffsetYInGame();
+    this.gameOffsetY = detectOffsetYInGame(this.gameOffsetY);
   }
 
   this.captureGameRatio = this.gameWidth / 1080;
@@ -2772,6 +2788,8 @@ function start(settings) {
   ts = new Tsum(settings['jpVersion'], settings['specialScreenRatio'], settings['langTaiwan'] ? LogsTW : Logs);
   ts.settings = settings
   log(ts.logs.start);
+  // Manual fine-tune (in 1080px-wide game pixels) for the board's Y position.
+  ts.playOffsetY += (settings['manualOffsetY'] || 0) * ts.captureGameRatio;
   ts.debug = settings['debugGame'];
   if (settings['bonus5to4']) {
     ts.tsumCount = 4;

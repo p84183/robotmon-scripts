@@ -4,6 +4,15 @@ All notable changes to the TsumBeta script will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased]
+
+### Fixed
+- Recognize the new pause menu (with the rotation switch) and tap its continue button. "Pause when calculating" got stuck on it before.
+- Special screen ratio: black Tsums are no longer mistaken for the letterbox bars; falls back to the centered offset if the detected area is implausible.
+
+### Added
+- `Manual Board Y Offset` setting to fine-tune the board position.
+
 ## [V87] - 2026-10-10
 - Fixed auto buy box by Cang
 - remove debug log for performance improvement
