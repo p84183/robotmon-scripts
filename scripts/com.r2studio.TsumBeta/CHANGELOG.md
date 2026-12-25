@@ -11,6 +11,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Link every recognized Tsum type instead of leaving the smallest one out.
 - Find longer chains and never drag through a Tsum an earlier chain already cleared.
 - Take one screenshot per scan instead of four or more, so chains follow each other faster.
+- Give the board 0.3 s longer to settle before each scan.
+- Skills other than burst: read the gauge from the scan's own screenshot, fire before linking instead of after, rescan afterwards instead of linking stale chains, and don't try to fire again while the gauge still shows the last use.
+- Pair Tsums: fire when only the second skill gauge is full.
 - Special screen ratio: black Tsums are no longer mistaken for the letterbox bars; falls back to the centered offset if the detected area is implausible.
 
 ## [V87] - 2026-10-10

@@ -79,6 +79,7 @@ var Config = {
   colors: [[255,0,0], [0,255,0], [0,0,255], [0,255,255], [255,0,255]],
   scanSettleDelay: 650, // ms for the tsums to fall into place before the next scan
   fanInterval: 8000, // ms between two uses of the fan
+  skillRearmDelay: 4000, // ms after which a gauge still reading full counts as a new one
   linkDistance: 40, // farthest two tsums can be apart and still link
   maxChain:3,
   debugLogs: false
@@ -197,7 +198,6 @@ var Logs = {
   recalculatingPath: 'Connections 0, Recalculating path',
   useSkill: 'Use skill',
   tiaraNoDream: '[Tiara] No thought bubble appeared',
-  tiaraBusy: '[Tiara] Board still moving, firing anyway; diff',
   tiaraDream: '[Tiara] Bubble shows',
   tiaraPicked: '[Tiara] Tapped',
   tiaraUnsure: '[Tiara] No present matched confidently, stopping',
@@ -259,7 +259,6 @@ var LogsTW = {
   recalculatingPath: '路徑數量為 0, 重新辨識',
   useSkill: '使用技能',
   tiaraNoDream: '[皇冠米妮] 沒有出現想像泡泡',
-  tiaraBusy: '[皇冠米妮] 畫面仍在變動，仍然發動；差異',
   tiaraDream: '[皇冠米妮] 泡泡顯示',
   tiaraPicked: '[皇冠米妮] 點擊',
   tiaraUnsure: '[皇冠米妮] 沒有禮物符合，停止',
@@ -667,6 +666,8 @@ function Tsum(isJP, detect, logs) {
   // Optional safety poll: fire the skill the instant it's ready, even mid-link,
   // rather than only at the end of each board-scan cycle (see maybeAutoTapSkill).
   this.skillAutoTap = false;
+  this.skillArmed = true;
+  this.skillFiredAt = 0;
   this.skillAutoTapInterval = 500;
   this._lastSkillAutoTap = 0;
   this.unlockLevelHoursWait = 0;
@@ -954,19 +955,9 @@ Tsum.prototype.maybeAutoTapSkill = function(board) {
     this.tap(Button.gameSkill1, 10);
     return;
   }
-  // One readiness read before the full useSkill probe (findPage plus a double
-  // gauge check, several screenshots) so the recurring cost while the gauge is
-  // still filling stays at a single screenshot.
-  var img = this.screenshot();
-  var status;
-  try {
-    status = this.checkSkillReadiness(img, Button.gameSkill1);
-  } finally {
-    releaseImage(img);
-  }
-  if (status === 'active') {
-    this.useSkill(board);
-  }
+  // Every other skill needs its own choreography, and finding out whether the
+  // gauge is full takes a screenshot -- a third of a second in the middle of
+  // the chains. The play loop fires those from the scan's own capture instead.
 };
 
 Tsum.prototype.link = function(paths, board) {
@@ -1394,7 +1385,22 @@ Tsum.prototype.useCinderellaSkill = function() {
   this.clearAllBubbles(10, 50, (Button.gameBubblesFrom.y + Button.gameBubblesTo.y) / 2, 200);
 }
 
-Tsum.prototype.useSkill = function(board) {
+// True when the last scan saw a full gauge that has not been used yet. The gauge
+// keeps reading full while a skill plays out, so after firing it has to be seen
+// not-full once (or a few seconds must pass) before it counts again.
+Tsum.prototype.skillIsReady = function() {
+  return this.frameIsPlaying && this.frameSkill === 'active'
+    && (this.skillArmed || Date.now() - this.skillFiredAt > Config.skillRearmDelay);
+};
+
+// Burst skills are a bare tap, which maybeAutoTapSkill does between chains.
+Tsum.prototype.skillIsBareTap = function() {
+  return this.skillType === 'burst' || this.skillType === 'burst_bubbles';
+};
+
+// seen: the scan just before this already saw the gauge full, so one more look
+// is enough to rule out a passing effect.
+Tsum.prototype.useSkill = function(board, seen) {
   function isSkillActive(that, img, skillButton) {
     // Don't know the reason why these are checked instead the "active skill" colors, but hopefully for a good reason
     var skillNotActiveColors = [
@@ -1419,16 +1425,22 @@ Tsum.prototype.useSkill = function(board) {
     return false;
   }
 
-  var page = this.findPage(1, 500);
-  if (page !== 'GamePlaying' && page !== 'GamePause') {
-    return false;
+  if (!seen) {
+    var page = this.findPage(1, 500);
+    if (page !== 'GamePlaying' && page !== 'GamePause') {
+      return false;
+    }
   }
 
-  for (var i = 0; i < 2; i++) {
+  for (var i = seen ? 1 : 0; i < 2; i++) {
     var img = this.screenshot();
+    var playing = !seen || this.imageMatchesPage(img, 'GamePlaying');
     var skillActive1 = isSkillActive(this, img, Button.gameSkill1);
     var skillActive2 = this.skillType === 'block_pair_tsum' && isSkillActive(this, img, Button.gameSkill2);
     releaseImage(img);
+    if (!playing) {
+      return false;
+    }
     if (skillActive1 || skillActive2) {
       if (i === 0) {
         this.sleep(200);
@@ -1469,6 +1481,8 @@ Tsum.prototype.useSkill = function(board) {
     } while (feverAlmostOver);
   }
   log(this.logs.useSkill);
+  this.skillArmed = false;
+  this.skillFiredAt = Date.now();
   if (this.skillType === 'block_lukej_s') {
     this.tap(Button.skillLuke1, 30);
     this.tap(Button.skillLuke2, 30);
@@ -1476,9 +1490,6 @@ Tsum.prototype.useSkill = function(board) {
     this.tap(Button.skillLuke4, 30);
   } else if (this.skillType === 'block_lightning_mcqueen_plus_s') {
     this.sleep(200);  // let tsums settle
-  } else if (this.skillType === 'block_tiara_minnie_plus_s') {
-    // Her picks detonate the board, so wait for it to stop moving first.
-    this.tiaraWaitForSettledBoard();
   }
   this.tap(Button.gameSkill1);
   this.sleep(30);
@@ -1739,6 +1750,13 @@ Tsum.prototype.scanBoardQuick = function() {
   var srcImg = frame.board;
   this.frameIsPlaying = this.imageMatchesPage(frame.status, 'GamePlaying');
   this.frameSkill = this.checkSkillReadiness(frame.status, Button.gameSkill1);
+  if (this.skillType === 'block_pair_tsum'
+      && this.checkSkillReadiness(frame.status, Button.gameSkill2) === 'active') {
+    this.frameSkill = 'active';
+  }
+  if (this.frameSkill !== 'active') {
+    this.skillArmed = true;
+  }
   releaseImage(frame.status);
 
   if (this.isPause) {
@@ -1825,6 +1843,21 @@ Tsum.prototype.taskPlayGameQuick = function() {
     if (board == null) {
       break;
     }
+    // The board has just had its settling time, which is the best moment for a
+    // skill; the chains found on it would be stale afterwards, so look again
+    // instead of linking them.
+    if (!this.skillIsBareTap() && this.skillType !== 'no_skill' && this.skillIsReady()) {
+      var firedBefore = this.skillFiredAt;
+      this.useSkill(board, true);
+      if (this.skillFiredAt !== firedBefore) {
+        if (this.skillType !== 'block_cpt_ly_s') {
+          clearBubbles++;
+        }
+        this.runTimes++;
+        this.sleep(Config.scanSettleDelay);
+        continue;
+      }
+    }
     debug(this.logs.calculationPathStart);
     var paths = calculatePaths(board, this.logs);
     // Top ones first: whatever falls into the gap then comes from above, and
@@ -1882,10 +1915,8 @@ Tsum.prototype.taskPlayGameQuick = function() {
     if (this.isPause) {
       this.sleep(300);
     }
-    while (this.frameIsPlaying && this.frameSkill === 'active' && this.useSkill(board)) {
-      if (this.skillType !== "block_cpt_ly_s") {
-        clearBubbles++;
-      }
+    while (this.skillIsBareTap() && this.frameIsPlaying && this.frameSkill === 'active' && this.useSkill(board)) {
+      clearBubbles++;
     }
 
     this.sleep(Config.scanSettleDelay);

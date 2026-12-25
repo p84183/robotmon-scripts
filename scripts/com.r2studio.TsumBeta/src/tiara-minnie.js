@@ -86,30 +86,6 @@ var TiaraMinnieConfig = {
   confidenceFloor: 0.42,
   marginFloor: 0.12,
 
-  // Tapping a present detonates an area of the board, so the blast wants a full,
-  // still board under it. The play loop clears a chain immediately before the
-  // skill fires (and may have just used the fan), so at activation the tsums are
-  // almost always mid-fall and a blast then catches very few of them.
-  //
-  // How long that takes varies with how much was cleared, so it is measured
-  // rather than guessed: take a coarse brightness fingerprint of the board twice
-  // and watch how much it changes. Falling tsums move it a lot, a settled board
-  // barely at all (only sparkles and the fever glow).
-  //
-  // For scale, that measure is 0 between identical frames, ~0.06 between two
-  // frames of a similar scene, and 0.20-0.30 between wholly different screens.
-  // settleMaxDiff is the one number here not pinned down by measurement, so it
-  // is set loose rather than tight: too strict just means every activation waits
-  // out settleWaitMs, which is the delay this was added to avoid. The timeout
-  // logs the diff it actually saw, which is what to tune from.
-  settleWaitMs: 320,
-  settleMinMs: 60,
-  settlePollMs: 30,
-  settleCapture: 64,
-  settleGrid: 16,
-  settleMaxDiff: 0.03,
-  settleQuietScans: 2,
-
   // Timings. The bubble is shown once, ~2s after the skill fires, and the
   // presents ~1s after that. The game timer is stopped while the presents are
   // up, so the checks made there are free; everything before them costs real
@@ -216,66 +192,6 @@ function tiaraCompileTemplate(t, grid) {
   }
   return {idx: idx, hx: hx, hy: hy, sat: sat, val: val, n: idx.length};
 }
-
-// A coarse brightness fingerprint of the play area, cheap enough to take over
-// and over. Used only to tell whether anything on the board is still moving.
-Tsum.prototype.tiaraBoardSignature = function() {
-  var cfg = TiaraMinnieConfig;
-  var n = cfg.settleCapture;
-  var img = getScreenshotModify(
-    this.playOffsetX, this.playOffsetY, this.playWidth, this.playHeight, n, n, 100);
-  var out = [];
-  try {
-    var step = n / cfg.settleGrid;
-    for (var gy = 0; gy < cfg.settleGrid; gy++) {
-      for (var gx = 0; gx < cfg.settleGrid; gx++) {
-        var c = getImageColor(img, Math.floor((gx + 0.5) * step), Math.floor((gy + 0.5) * step));
-        out.push((c.r + c.g + c.b) / 3);
-      }
-    }
-  } finally {
-    releaseImage(img);
-  }
-  return out;
-};
-
-function tiaraSignatureDiff(a, b) {
-  var d = 0;
-  for (var i = 0; i < a.length; i++) { d += Math.abs(a[i] - b[i]); }
-  return d / a.length / 255;
-}
-
-// Hold off activating until the board stops moving.
-//
-// Tapping a present blows up an area of the board, so it pays to fire when the
-// board is full and settled. The play loop clears a chain (and sometimes works
-// the fan) immediately before the skill goes off, and a blast that lands while
-// the tsums are still falling hits far fewer of them.
-Tsum.prototype.tiaraWaitForSettledBoard = function() {
-  var cfg = TiaraMinnieConfig;
-  var start = Date.now();
-  var deadline = start + cfg.settleWaitMs;
-  var prev = this.tiaraBoardSignature();
-  var quiet = 0;
-  var diff = 1;
-  while (Date.now() < deadline) {
-    this.sleep(cfg.settlePollMs);
-    var now = this.tiaraBoardSignature();
-    diff = tiaraSignatureDiff(prev, now);
-    prev = now;
-    // Two quiet readings, not one, so a momentary lull mid-cascade doesn't pass.
-    quiet = diff <= cfg.settleMaxDiff ? quiet + 1 : 0;
-    if (quiet >= cfg.settleQuietScans && Date.now() - start >= cfg.settleMinMs) {
-      if (this.debug) {
-        console.log('[Tiara] board settled in ' + (Date.now() - start) + 'ms, diff ' + diff.toFixed(3));
-      }
-      return true;
-    }
-  }
-  // Fire anyway: a late skill is worth more than a skipped one.
-  log(this.logs.tiaraBusy, diff.toFixed(3));
-  return false;
-};
 
 // Play square at matching resolution, blurred so one pixel read stands in for
 // the average of its cell, then HSV -- where getImageColor gives b=hue 0..179,
