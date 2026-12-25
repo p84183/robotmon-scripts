@@ -115,6 +115,10 @@ var TiaraMinnieConfig = {
   // on the presents becoming readable, and it leaves the moment two scans agree.
   matchPollMs: 100,
   agreeScans: 2,
+  // In the last seconds of a round the screen glows white and washes the
+  // presents out below the floors. The same winner this many times running is
+  // taken anyway: no pick wastes the whole skill.
+  stubbornScans: 5,
   pickTaps: 2,
   pickTapDuring: 60,
   pickTapGapMs: 50
@@ -470,6 +474,8 @@ Tsum.prototype.tiaraPick = function(tpl) {
 
   var agree = 0;
   var last = null;
+  var steady = 0;
+  var top = null;
   while (Date.now() < deadline) {
     img = this.tiaraCapture();
     var m;
@@ -478,10 +484,13 @@ Tsum.prototype.tiaraPick = function(tpl) {
     } finally {
       releaseImage(img);
     }
-    if (m.score >= cfg.confidenceFloor && m.margin >= cfg.marginFloor) {
+    steady = (top != null && top.x === m.x && top.y === m.y) ? steady + 1 : 1;
+    top = m;
+    var sure = m.score >= cfg.confidenceFloor && m.margin >= cfg.marginFloor;
+    if (sure || steady >= cfg.stubbornScans) {
       agree = (last != null && last.x === m.x && last.y === m.y) ? agree + 1 : 1;
       last = m;
-      if (agree >= cfg.agreeScans) {
+      if (agree >= cfg.agreeScans || steady >= cfg.stubbornScans) {
         for (var i = 0; i < cfg.pickTaps; i++) {
           this.tap({x: m.x, y: m.y}, cfg.pickTapDuring);
           if (i + 1 < cfg.pickTaps) { this.sleep(cfg.pickTapGapMs); }

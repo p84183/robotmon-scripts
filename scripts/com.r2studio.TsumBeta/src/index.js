@@ -77,10 +77,27 @@ var Config = {
   screenResize: 200,
   gameContinueDelay: 400,
   colors: [[255,0,0], [0,255,0], [0,0,255], [0,255,255], [255,0,255]],
-  scanSettleDelay: 650, // ms for the tsums to fall into place before the next scan
+  skillFeverWait: 2500, // longest a full skill waits for a fever, ms
+  maxLooksAgain: 2, // extra looks in a row while no chain has come to rest
+  scanSettleDelay: 450, // ms for the tsums to fall into place before the next scan
   fanInterval: 8000, // ms between two uses of the fan
   skillRearmDelay: 4000, // ms after which a gauge still reading full counts as a new one
-  linkDistance: 40, // farthest two tsums can be apart and still link
+  linkDistance: 45, // farthest two tsums can be apart and still link (the game allows about 47)
+  // Telling the kinds of tsum apart, see groupLooks and kindOf. The distances are
+  // between looks: two kinds are usually 50 or more apart.
+  kinds: {
+    max: 5, // most kinds on a board
+    scans: 8, // scans at the start of a round to learn from
+    radius: 42, // looks this close to a kind's centre are the same kind
+    joinRadius: 41, // two groups this close are one kind seen from two sides
+    minShare: 0.05, // smallest part of all looks that makes a kind
+    gapBrightness: 370, // sum over a look, the gaps between tsums stay below
+    myReach: 70, // farthest My Tsum's kind may be from the skill button's picture
+    reach: 90, // farthest a tsum may be from its kind
+    minLead: 12, // how much closer it must be to that than to the next kind
+    minBrightness: 0.78 // dimmer than this next to its kind is a cleared tsum
+  },
+  stillDistance: 4, // a tsum that moved less than this between two looks has come to rest
   maxChain:3,
   debugLogs: false
 };
@@ -92,6 +109,9 @@ var Button = {
   gameQuestionCancel: {x: 400, y: 1352},
   gameQuestionCancel2: {x: 400, y: 1072},
   gameStop: {x: 440, y: 1072},
+  myTsumIcon: {x: 164, y: 1630, scale: 0.74}, // picture on the skill button, and its size against the board's tsums
+  outBackdrop: {x: 60, y: 330}, // left of the score, dark during a fever
+  outFeverBar: {x: 400, y: 1670}, // near the left end of the fever bar
   gameSkill1: {x: 160, y: 1702},
   gameSkill2: {x: 95, y: 1702},
   gameRand: {x: 985, y: 1652, color: {"a":0,"b":6,"g":180,"r":232}},
@@ -382,6 +402,7 @@ function findLongestChain(group) {
     used[start] = true;
     var chain = [start];
     var cur = start;
+    var turned = false;
     while (chain.length < Config.maxChain) {
       var next = -1, nextFree = Infinity, nextDis = Infinity;
       for (j = 0; j < near[cur].length; j++) {
@@ -398,7 +419,14 @@ function findLongestChain(group) {
           nextDis = cand.dis;
         }
       }
-      if (next === -1) { break; }
+      if (next === -1) {
+        // Stuck: carry on once more from the other end.
+        if (turned) { break; }
+        turned = true;
+        chain.reverse();
+        cur = chain[chain.length - 1];
+        continue;
+      }
       used[next] = true;
       chain.push(next);
       cur = next;
@@ -433,6 +461,23 @@ function calculatePaths(board, logs) {
 }
 
 
+// Chains of tsums that have come to rest go first, since those are still where
+// they were seen; whatever is left over is tried after them.
+function planPaths(board, logs) {
+  var still = calculatePaths(board.filter(function(t) { return t.still; }), logs);
+  var used = [].concat.apply([], still);
+  var rest = calculatePaths(board.filter(function(t) { return used.indexOf(t) === -1; }), logs);
+  // My Tsum first, since only that fills the skill gauge. Then the top ones:
+  // whatever falls into the gap comes from above, and the chains still waiting
+  // below stay where they were seen.
+  function mineFirst(a, b) { return (b[0].mine ? 1 : 0) - (a[0].mine ? 1 : 0) || b.length - a.length; }
+  function topFirst(a, b) { return (b[0].mine ? 1 : 0) - (a[0].mine ? 1 : 0) || a[0].y - b[0].y; }
+  still.sort(mineFirst);
+  rest.sort(mineFirst);
+  still = still.slice(0, 6).sort(topFirst);
+  return still.concat(rest.slice(0, 6 - still.length).sort(topFirst));
+}
+
 function convertTo2DArray(arr, size) {
   var result = [];
   for (var i = 0; i < arr.length; i = i + size) {
@@ -459,17 +504,137 @@ function findGameBubbles(img) {
   return out;
 }
 
+// What a tsum looks like, as one short list of numbers: the average colour of
+// the middle of its face, then of nearly the whole face. Two averages, because
+// two kinds can share a face colour and differ only around it.
+function readLooks(img, points) {
+  var parts = [9, 17].map(function(size) {
+    var blurred = clone(img);
+    smooth(blurred, 1, size);
+    return blurred;
+  });
+  var looks = points.map(function(p) {
+    var look = [];
+    parts.forEach(function(part) {
+      var c = getImageColor(part, p.x, p.y);
+      look.push(c.b, c.g, c.r);
+    });
+    return look;
+  });
+  parts.forEach(releaseImage);
+  return looks;
+}
+
+// Squared. The phone runs this script slowly, so distances stay squared and
+// everything below compares each look with a handful of kinds, never with every
+// other look.
+function lookDistance2(a, b) {
+  var d0 = a[0] - b[0], d1 = a[1] - b[1], d2 = a[2] - b[2];
+  var d3 = a[3] - b[3], d4 = a[4] - b[4], d5 = a[5] - b[5];
+  return d0 * d0 + d1 * d1 + d2 * d2 + d3 * d3 + d4 * d4 + d5 * d5;
+}
+
+function lookBrightness(a) {
+  return a[0] + a[1] + a[2] + a[3] + a[4] + a[5];
+}
+
+// Sort looks into groups: each joins the nearest group close enough, whose
+// centre follows along, or starts a new one.
+function groupLooks(groups, looks) {
+  var max = Config.kinds.radius * Config.kinds.radius;
+  for (var i = 0; i < looks.length; i++) {
+    var look = looks[i];
+    var best = null, bestDis = max;
+    for (var j = 0; j < groups.length; j++) {
+      var d = lookDistance2(look, groups[j].center);
+      if (d < bestDis) {
+        best = groups[j];
+        bestDis = d;
+      }
+    }
+    if (best === null) {
+      groups.push({center: look.slice(), count: 1});
+      continue;
+    }
+    best.count++;
+    for (var k = 0; k < 6; k++) {
+      best.center[k] += (look[k] - best.center[k]) / best.count;
+    }
+  }
+}
+
+// The kinds of tsum in play: the groups that keep turning up. A tsum that looks
+// different from one side to the other makes two groups close together, which
+// are joined again here. Strays such as score text never fill a group, and the
+// gaps between tsums, which can, are darker than any tsum.
+function kindsFrom(groups, myLook) {
+  var cfg = Config.kinds;
+  var total = 0;
+  var near = cfg.joinRadius * cfg.joinRadius;
+  var joined = [];
+  groups.slice().sort(function(a, b) { return b.count - a.count; }).forEach(function(g) {
+    total += g.count;
+    if (lookBrightness(g.center) < cfg.gapBrightness) { return; }
+    var into = null, intoDis = near;
+    for (var i = 0; i < joined.length; i++) {
+      var d = lookDistance2(joined[i].center, g.center);
+      if (d < intoDis) {
+        into = joined[i];
+        intoDis = d;
+      }
+    }
+    if (into === null) {
+      joined.push({center: g.center.slice(), count: g.count});
+      return;
+    }
+    into.count += g.count;
+    for (var k = 0; k < 6; k++) {
+      into.center[k] += (g.center[k] - into.center[k]) * g.count / into.count;
+    }
+  });
+  joined.sort(function(a, b) { return b.count - a.count; });
+  var kinds = joined.slice(0, cfg.max).filter(function(g) {
+    return g.count >= total * cfg.minShare;
+  }).map(function(g) { return g.center; });
+  // My Tsum is on the skill button, so it is known even while it is rare here.
+  if (kinds.every(function(k) { return lookDistance2(k, myLook) > cfg.myReach * cfg.myReach; })) {
+    kinds.push(myLook);
+  }
+  return kinds;
+}
+
+// Index of the kind a look belongs to, or -1 for anything unclear: bubbles,
+// score text, and tsums already linked, which stay as dim ghosts until counted.
+function kindOf(look, kinds) {
+  var cfg = Config.kinds;
+  var best = -1, bestDis = Infinity, nextDis = Infinity;
+  for (var i = 0; i < kinds.length; i++) {
+    var d = lookDistance2(look, kinds[i]);
+    if (d < bestDis) {
+      nextDis = bestDis;
+      bestDis = d;
+      best = i;
+    } else if (d < nextDis) {
+      nextDis = d;
+    }
+  }
+  if (best === -1 || bestDis > cfg.reach * cfg.reach
+      || Math.sqrt(nextDis) - Math.sqrt(bestDis) < cfg.minLead) {
+    return -1;
+  }
+  if (lookBrightness(look) < lookBrightness(kinds[best]) * cfg.minBrightness) { return -1; }
+  return best;
+}
+
 function findTsums(img) {
   //var imgSize = getImageSize(img);
   // Calculate scale factor relative to original base size of 200px
   //var scale = imgSize.width / Config.screenResize;
   var scale =  1 ; // Assuming original base size is 200px
-  var hsvImg = clone(img);
   var tmpImg = clone(img);
   var grayImg = bgrToGray(tmpImg);
   releaseImage(tmpImg);
   smooth(grayImg, 1, 7);
-  convertColor(hsvImg, 40);
 
   var dp = 1;                             // Lower dp (1 or 2) gives better resolution accuracy at larger sizes
   var minDist = Math.round(20.3 * scale);    // Min distance between circle centers
@@ -479,87 +644,12 @@ function findTsums(img) {
   var maxRadius = Math.round(14 * scale); // Scaled maximum circle radius
 
   var points = houghCircles(grayImg,3, dp, minDist, param1, param2, minRadius, maxRadius); 
-  releaseImage(grayImg);  
-  smooth(hsvImg, 1, 22);
+  releaseImage(grayImg);
   var results = [];
   for (var k in points) {
-    var p = points[k];
-    var hsv1, hsv2, hsv3, hsv4, hsv5;
-    hsv5 = hsv4 = hsv3 = hsv2 = hsv1 = getImageColor(hsvImg, p.x, p.y);
-    if (p.x - 1 >= 0) { hsv2 = getImageColor(hsvImg, p.x - 1, p.y); }
-    if (p.x + 1 < Config.screenResize) { hsv3 = getImageColor(hsvImg, p.x + 1, p.y); }
-    if (p.y - 1 >= 0) { hsv4 = getImageColor(hsvImg, p.x, p.y - 1); }
-    if (p.y + 1 < Config.screenResize) { hsv5 = getImageColor(hsvImg, p.x, p.y + 1); }
-    var avgb = (hsv1.b + hsv2.b + hsv3.b + hsv4.b + hsv5.b) / 5;
-    var avgg = (hsv1.g + hsv2.g + hsv3.g + hsv4.g + hsv5.g) / 5;
-    var avgr = (hsv1.r + hsv2.r + hsv3.r + hsv4.r + hsv5.r) / 5;
-    results.push({x: p.x, y: p.y, z: p.r, b: avgb, g: avgg, r: avgr});
+    results.push({x: points[k].x, y: points[k].y});
   }
-
-  releaseImage(hsvImg);
-
   return results;
-}
-
-function distance3D(p1, p2) {
-  var d = Math.sqrt((p1.b-p2.b)*(p1.b-p2.b) + (p1.g-p2.g)*(p1.g-p2.g) + (p1.r-p2.r)*(p1.r-p2.r));
-  if (Math.abs(p1.b - p2.b) < 20) { d -= 10; }
-  if (Math.abs(p1.g - p2.g) < 20) { d -= 10; }
-  if (p1.r < 120 && p2.r < 120) { d -= 20; }
-  return d;
-}
-
-
-function classifyTsums(points) {
-
-  var  threshold = 15;
-  if (!Array.isArray(points) || points.length === 0) {
-    return [];
-  }
-
-  var clusters = [];
-
-  for (var i = 0; i < points.length; i++) {
-    var p = points[i];
-    var bestCluster = null;
-    var minDistance = Infinity;
-
-    // Find the CLOSEST existing cluster within threshold
-    for (var j = 0; j < clusters.length; j++) {
-      var cluster = clusters[j];
-      var d = distance3D(cluster, p);
-
-      if (d < threshold && d < minDistance) {
-        minDistance = d;
-        bestCluster = cluster;
-      }
-    }
-
-    if (bestCluster) {
-      // Add point to closest cluster & update running average color
-      bestCluster.points.push(p);
-      var count = bestCluster.points.length;
-      bestCluster.sumb += p.b;
-      bestCluster.sumg += p.g;
-      bestCluster.sumr += p.r;
-      bestCluster.b = bestCluster.sumb / count;
-      bestCluster.g = bestCluster.sumg / count;
-      bestCluster.r = bestCluster.sumr / count;
-    } else {
-      // Start a new cluster
-      clusters.push({
-        sumb: p.b,
-        sumg: p.g,
-        sumr: p.r,
-        b: p.b,
-        g: p.g,
-        r: p.r,
-        points: [p]
-      });
-    }
-  }
-
-  return clusters;
 }
 
 // A letterbox row is black across the whole width. Probing a single column is
@@ -668,6 +758,11 @@ function Tsum(isJP, detect, logs) {
   this.skillAutoTap = false;
   this.skillArmed = true;
   this.skillFiredAt = 0;
+  this.skillFullSince = 0;
+  this.earlierPoints = [];
+  this.kinds = [];
+  this.kindGroups = [];
+  this.kindScans = 0;
   this.skillAutoTapInterval = 500;
   this._lastSkillAutoTap = 0;
   this.unlockLevelHoursWait = 0;
@@ -1736,8 +1831,46 @@ Tsum.prototype.captureFrame = function() {
   var square = cropImage(raw, this.playOffsetX, this.playOffsetY, this.playWidth, this.playHeight);
   var board = resizeImage(square, this.playResizeWidth, this.playResizeHeight);
   releaseImage(square);
+  // The skill button shows a picture of My Tsum, a little smaller than on the
+  // board. Scaled to board size it can be matched against the tsums there.
+  var at = this.toRealXYs(Button.myTsumIcon);
+  var size = Config.screenResize / 5;
+  var span = Math.floor(size * Button.myTsumIcon.scale * this.playWidth / this.playResizeWidth);
+  var face = cropImage(raw, Math.floor(at.x - span / 2), Math.floor(at.y - span / 2), span, span);
+  var icon = resizeImage(face, size, size);
+  releaseImage(face);
   releaseImage(raw);
-  return {status: status, board: board};
+  return {status: status, board: board, icon: icon};
+};
+
+function isStill(p, earlier) {
+  var max = Config.stillDistance * Config.stillDistance;
+  return earlier.some(function(e) { return getDistance(p, e) <= max; });
+}
+
+// In a fever with enough of it left for a skill to land: the backdrop goes dark
+// and the bar below the board has not run down yet.
+Tsum.prototype.isFever = function(img) {
+  function brightest(c) { return Math.max(c.r, c.g, c.b); }
+  return brightest(this.getColor(img, Button.outBackdrop)) < 110
+    && brightest(this.getColor(img, Button.outFeverBar)) > 110;
+};
+
+// A skill scores about three times as much in a fever, so a full gauge waits for
+// the next one, but not for long and not into the end of the round.
+Tsum.prototype.skillShouldWait = function() {
+  return !this.frameFever && !this.frameIsEnding
+    && Date.now() - this.skillFullSince < Config.skillFeverWait;
+};
+
+// Let the tsums fall, and use the wait for a first look at the board: comparing
+// it with the scan that follows shows which tsums have come to rest.
+// Only worth its time after a skill, when most of the board is falling.
+Tsum.prototype.settleAfterSkill = function() {
+  this.sleep(Config.scanSettleDelay / 2);
+  var img = this.playScreenshotSquare();
+  this.earlierPoints = findTsums(img);
+  releaseImage(img);
 };
 
 Tsum.prototype.scanBoardQuick = function() {
@@ -1756,8 +1889,16 @@ Tsum.prototype.scanBoardQuick = function() {
   }
   if (this.frameSkill !== 'active') {
     this.skillArmed = true;
+    this.skillFullSince = 0;
+  } else if (this.skillFullSince === 0) {
+    this.skillFullSince = Date.now();
   }
+  this.frameFever = this.isFever(frame.status);
+  this.frameIsEnding = this.imageMatchesPage(frame.status, 'GamePlayingLastSeconds');
   releaseImage(frame.status);
+  var iconMiddle = {x: Config.screenResize / 10, y: Config.screenResize / 10};
+  var myTsum = readLooks(frame.icon, [iconMiddle])[0];
+  releaseImage(frame.icon);
 
   if (this.isPause) {
     this.tap(Button.gamePause);
@@ -1765,7 +1906,7 @@ Tsum.prototype.scanBoardQuick = function() {
     this.tap(Button.gamePause);
   }
 
-  var points = findTsums(srcImg);
+  var points = this.points = findTsums(srcImg);
   // Read bubble positions off this same capture and remember them, so popping
   // one after a chain is taps only -- no screenshot in the middle of a batch,
   // which would stall the link cadence and the combo timer with it. Bubbles
@@ -1774,15 +1915,22 @@ Tsum.prototype.scanBoardQuick = function() {
   //  ? findGameBubbles(srcImg) : [];
   this.gameBubbles = findGameBubbles(srcImg);
   
-  var tcs = classifyTsums(points);
-  tcs.sort(function(a, b) { return a.points.length > b.points.length ? -1: 1; });
+  var looks = readLooks(srcImg, points);
+  if (this.frameIsPlaying && this.kindScans < Config.kinds.scans) {
+    this.kindScans++;
+    groupLooks(this.kindGroups, looks);
+    this.kinds = kindsFrom(this.kindGroups, myTsum);
+  }
+  var mine = kindOf(myTsum, this.kinds);
   var board = [];
-  for(var i in tcs) {
-    var tc = tcs[i];
-    for (var j in tc.points) {
-      var p = tc.points[j];
-      board.push({tsumIdx: i, x: p.x - (Config.tsumWidth / 2), y: p.y - (Config.tsumWidth / 2)});
-    }
+  for (var i = 0; i < points.length; i++) {
+    var kind = kindOf(looks[i], this.kinds);
+    if (kind === -1) { continue; }
+    var p = points[i];
+    board.push({
+      tsumIdx: kind, x: p.x - (Config.tsumWidth / 2), y: p.y - (Config.tsumWidth / 2),
+      still: isStill(p, this.earlierPoints), mine: kind === mine
+    });
   }
 
   releaseImage(srcImg);
@@ -1835,8 +1983,14 @@ Tsum.prototype.taskPlayGameQuick = function() {
     this.sleep(350);
   }
   this.runTimes = 0;
+  // Every round brings different tsums.
+  this.kinds = [];
+  this.kindGroups = [];
+  this.kindScans = 0;
   var clearBubbles = 0;
   var zeroPath = 0;
+  var looksAgain = 0;
+  var justFired = false;
   var lastFan = Date.now();
   while(this.isRunning) {
     var board = this.scanBoardQuick();
@@ -1846,7 +2000,8 @@ Tsum.prototype.taskPlayGameQuick = function() {
     // The board has just had its settling time, which is the best moment for a
     // skill; the chains found on it would be stale afterwards, so look again
     // instead of linking them.
-    if (!this.skillIsBareTap() && this.skillType !== 'no_skill' && this.skillIsReady()) {
+    if (!this.skillIsBareTap() && this.skillType !== 'no_skill' && this.skillIsReady()
+        && !this.skillShouldWait()) {
       var firedBefore = this.skillFiredAt;
       this.useSkill(board, true);
       if (this.skillFiredAt !== firedBefore) {
@@ -1854,15 +2009,25 @@ Tsum.prototype.taskPlayGameQuick = function() {
           clearBubbles++;
         }
         this.runTimes++;
-        this.sleep(Config.scanSettleDelay);
+        this.settleAfterSkill();
+        justFired = true;
         continue;
       }
     }
     debug(this.logs.calculationPathStart);
-    var paths = calculatePaths(board, this.logs);
-    // Top ones first: whatever falls into the gap then comes from above, and
-    // the chains still waiting below stay where they were seen.
-    paths = paths.splice(0, 6).sort(function(a, b) { return a[0].y - b[0].y; });
+    var paths = planPaths(board, this.logs);
+    // Nothing has come to rest yet, as right after a skill. Links would miss, and
+    // by the time of the next full round the combo could be gone, so look again
+    // at once.
+    if (this.frameIsPlaying && justFired && looksAgain < Config.maxLooksAgain
+        && !paths.some(function(p) { return p[0].still; })) {
+      looksAgain++;
+      this.earlierPoints = this.points;
+      continue;
+    }
+    looksAgain = 0;
+    justFired = false;
+    this.earlierPoints = [];
     //var isBubble = this.link(paths);
     // Catch a gauge that filled during the scan/calculation above before linking.
     this.maybeAutoTapSkill(board);
