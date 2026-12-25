@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Recognize the new pause menu (with the rotation switch) and tap its continue button. "Pause when calculating" got stuck on it before.
 - Link every recognized Tsum type instead of leaving the smallest one out.
 - Find longer chains and never drag through a Tsum an earlier chain already cleared.
+- Take one screenshot per scan instead of four or more, so chains follow each other faster.
 - Special screen ratio: black Tsums are no longer mistaken for the letterbox bars; falls back to the centered offset if the detected area is implausible.
 
 ## [V87] - 2026-10-10

@@ -77,6 +77,8 @@ var Config = {
   screenResize: 200,
   gameContinueDelay: 400,
   colors: [[255,0,0], [0,255,0], [0,0,255], [0,255,255], [255,0,255]],
+  scanSettleDelay: 350, // ms for the tsums to fall into place before the next scan
+  fanInterval: 8000, // ms between two uses of the fan
   linkDistance: 40, // farthest two tsums can be apart and still link
   maxChain:3,
   debugLogs: false
@@ -1672,19 +1674,6 @@ Tsum.prototype.useSkill = function(board) {
   return true;
 }
 
-// Whether firing the fan now would be a waste: the tsums it shuffles are about
-// to be cleared by a skill that is ready or nearly so. It also leaves the board
-// churning right as the skill activates, which matters for skills that read the
-// board on activation (Tiara Minnie+ blows up whatever is under her pick).
-// Costs one screenshot, so only call it where a fan tap is actually pending.
-Tsum.prototype.fanWouldBeWasted = function() {
-  var img = this.screenshot();
-  try {
-    return this.checkSkillReadiness(img, Button.gameSkill1) !== 'far';
-  } finally {
-    releaseImage(img);
-  }
-};
 
 Tsum.prototype.checkSkillReadiness = function(img, skillButton) {
   // Tiered version of isSkillActive's color check. Same reference colors, two
@@ -1709,10 +1698,48 @@ Tsum.prototype.checkSkillReadiness = function(img, skillButton) {
   return 'far';
 };
 
+// Same test as findPageObject, for one page name on an image already taken.
+Tsum.prototype.imageMatchesPage = function(img, pageName) {
+  for (var key in Page) {
+    var page = Page[key];
+    var colors = page.colors || [];
+    if (page.name !== pageName || colors.length === 0) { continue; }
+    var ok = true;
+    for (var i = 0; i < colors.length && ok; i++) {
+      var diff = absColor(colors[i], this.getColor(img, colors[i]));
+      ok = (diff < colors[i].threshold) === colors[i].match;
+    }
+    if (ok) { return true; }
+  }
+  return false;
+};
+
+// Page/skill image and board image cut from one screenshot. Android hands out
+// at most one screenshot per ~1/3 second, whatever its size, so every extra
+// capture in the play loop is a third of a second of standing still.
+Tsum.prototype.captureFrame = function() {
+  var raw = getScreenshot();
+  var status = resizeImage(raw,
+    Math.floor(this.originScreenWidth / this.resizeRatio),
+    Math.floor(this.originScreenHeight / this.resizeRatio));
+  var square = cropImage(raw, this.playOffsetX, this.playOffsetY, this.playWidth, this.playHeight);
+  var board = resizeImage(square, this.playResizeWidth, this.playResizeHeight);
+  releaseImage(square);
+  releaseImage(raw);
+  return {status: status, board: board};
+};
+
 Tsum.prototype.scanBoardQuick = function() {
   // load game tsums
   var startTime = Date.now();
-  var srcImg = this.playScreenshotSquare();
+  // One capture answers everything a scan needs to know. The phone hands out a
+  // new screenshot only about three times a second, so every extra one costs
+  // as much time as linking a chain.
+  var frame = this.captureFrame();
+  var srcImg = frame.board;
+  this.frameIsPlaying = this.imageMatchesPage(frame.status, 'GamePlaying');
+  this.frameSkill = this.checkSkillReadiness(frame.status, Button.gameSkill1);
+  releaseImage(frame.status);
 
   if (this.isPause) {
     this.tap(Button.gamePause);
@@ -1792,6 +1819,7 @@ Tsum.prototype.taskPlayGameQuick = function() {
   this.runTimes = 0;
   var clearBubbles = 0;
   var zeroPath = 0;
+  var lastFan = Date.now();
   while(this.isRunning) {
     var board = this.scanBoardQuick();
     if (board == null) {
@@ -1805,7 +1833,9 @@ Tsum.prototype.taskPlayGameQuick = function() {
     //var isBubble = this.link(paths);
     // Catch a gauge that filled during the scan/calculation above before linking.
     this.maybeAutoTapSkill(board);
-    var isBubble = this.link(paths, board);
+    // While the page is anything else (a skill animation, the end of the round)
+    // the double check below decides what to do; do not swipe on it.
+    var isBubble = this.frameIsPlaying && this.link(paths, board);
     if (isBubble) {
       debug(this.logs.bubbleGenerated);
       clearBubbles++;
@@ -1818,7 +1848,8 @@ Tsum.prototype.taskPlayGameQuick = function() {
         // so the skill activates onto a board that is still being tossed about.
         // It also self-sustains: a churning board scans as few paths, which is
         // what increments this counter in the first place.
-        if (!this.fanWouldBeWasted()) {
+        if (this.frameIsPlaying && this.frameSkill === 'far') {
+          lastFan = Date.now();
           this.tap(Button.gameRand, 60);
           this.tap(Button.gameRand, 60);
         }
@@ -1837,12 +1868,13 @@ Tsum.prototype.taskPlayGameQuick = function() {
       // only clearing lower area in order to speed up the cleaning process
       this.clearAllBubbles(0, 0, (Button.gameBubblesFrom.y + Button.gameBubblesTo.y) / 2);
     }
-    if (this.useFan && this.runTimes % 4 === 3) {
+    if (this.useFan && Date.now() - lastFan > Config.fanInterval) {
       
       // Skip the fan when the skill is ready or about to be — useSkill() will
       // fire it next (or the next clear will fill the gauge), so the fan would
       // just be wasted on tsums about to be cleared.
-      if (!this.fanWouldBeWasted()) {
+      if (this.frameIsPlaying && this.frameSkill === 'far') {
+        lastFan = Date.now();
         this.tap(Button.gameRand, 60);
         this.tap(Button.gameRand, 60);
       }
@@ -1850,14 +1882,16 @@ Tsum.prototype.taskPlayGameQuick = function() {
     if (this.isPause) {
       this.sleep(300);
     }
-    while (this.useSkill(board)) {
+    while (this.frameIsPlaying && this.frameSkill === 'active' && this.useSkill(board)) {
       if (this.skillType !== "block_cpt_ly_s") {
         clearBubbles++;
       }
     }
 
+    this.sleep(Config.scanSettleDelay);
+
     // double check
-    var page = this.findPage(1, 2500);
+    var page = this.frameIsPlaying ? 'GamePlaying' : this.findPage(1, 2500);
     if (page !== 'GamePlaying' && page !== 'GamePause') {
       if (this.handleLongSkillAnimations) {
         if (this.confirmGameOver()) {
