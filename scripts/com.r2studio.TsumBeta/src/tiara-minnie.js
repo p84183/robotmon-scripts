@@ -67,7 +67,10 @@ var TiaraMinnieConfig = {
   // 10 through 20 all scored the same offline, so this is the cheap end of the
   // range that still held up.
   grid: 12,
-  satMin: 70,
+  // The last five seconds glow blue at the edges, which tints the white cloud
+  // up to a saturation of about 97. At 70 the cloud counted as present and nothing
+  // matched; 100 to 120 all pick right on 57 recorded skills.
+  satMin: 110,
   valMin: 170,
 
   // Per-cell differences are divided by this and clipped at 1, so the score
@@ -399,11 +402,12 @@ Tsum.prototype.tiaraBestMatch = function(img, tpl) {
   var best = cands[bi];
   // Centres from different layouts can land on the same present, and tapping
   // either is correct, so the margin is measured against the best candidate
-  // that is somewhere else entirely.
+  // that is somewhere else entirely. Two centres of one present are up to 102
+  // apart.
   var rival = -1;
   for (i = 0; i < n; i++) {
     var dx = cands[i].x - best.x, dy = cands[i].y - best.y;
-    if (dx * dx + dy * dy < 100 * 100) { continue; }
+    if (dx * dx + dy * dy < 150 * 150) { continue; }
     if (rival < 0 || scores[i] > scores[rival]) { rival = i; }
   }
   return {
