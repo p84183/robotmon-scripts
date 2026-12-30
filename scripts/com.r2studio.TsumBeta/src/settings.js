@@ -105,6 +105,12 @@ var settings = [
             default: false
         },
         {
+            key: 'spareBubbles',
+            title: 'Link Away From Bubbles',
+            title_zh_TW: '連線避開泡泡',
+            default: false
+        },
+        {
             key: 'useFan',
             title: 'Use Fan?',
             title_zh_TW: '使用風扇',

@@ -754,6 +754,7 @@ function Tsum(isJP, detect, logs) {
   this.recordImages = {};
   this.receiveCheckLimit = 5;
   this.clearBubbles = true;
+  this.spareBubbles = false;
   this.autobuyBoxes = 0;
   this.noSkillLastFeverSec = 0;
   this.claimAllWithoutCoins = false;
@@ -1976,7 +1977,7 @@ Tsum.prototype.taskPlayGameQuick = function() {
     // waiting below stay where they were seen.
     function mineFirst(a, b) { return (b[0].mine ? 1 : 0) - (a[0].mine ? 1 : 0); }
     paths.sort(function(a, b) { return mineFirst(a, b) || b.length - a.length; });
-    if (this.skillType === 'block_tiara_minnie_plus_s') {
+    if (this.spareBubbles) {
       paths = this.sparedForBubbles(paths);
     }
     paths = paths.splice(0, 6).sort(function(a, b) { return mineFirst(a, b) || a[0].y - b[0].y; });
@@ -2931,6 +2932,7 @@ function start(settings) {
   ts.sentToZero = settings['sendHeartsToZeroScore'];
   ts.receiveCheckLimit = settings['mailOpenMax'];
   ts.clearBubbles = settings['clearBubbles'];
+  ts.spareBubbles = !!settings['spareBubbles'];
   ts.handleLongSkillAnimations = settings['handleLongSkillAnimations'] || false;
   ts.skillInterval = settings['skillWaitingTime'] * 1000;
   ts.skillLevel = settings['skillLevel'];
