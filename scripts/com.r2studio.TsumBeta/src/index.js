@@ -81,7 +81,6 @@ var Config = {
   fanInterval: 8000, // ms between two uses of the fan
   skillRearmDelay: 4000, // ms after which a gauge still reading full counts as a new one
   linkDistance: 45, // farthest two tsums can be apart and still link (the game allows about 47)
-  myReach: 45, // farthest a tsum's look may be from the skill button's picture and still be My Tsum
   maxChain:3,
   debugLogs: false
 };
@@ -503,8 +502,8 @@ function lookDistance2(a, b) {
 // into one group of its own. The groups are made by colour alone and tend to
 // split one kind in several, which then never link with each other. A tsum stays
 // where it is when it looks more like the rest of its group than like My Tsum.
-function gatherMine(groups, looks, myLook) {
-  var reach2 = Config.myReach * Config.myReach;
+function gatherMine(groups, looks, myLook, reach) {
+  var reach2 = reach * reach;
   var mine = {points: [], mine: true};
   groups.forEach(function(group) {
     var mean = [0, 0, 0, 0, 0, 0];
@@ -682,6 +681,10 @@ function Tsum(isJP, detect, logs) {
   this.autoLaunch = false;
   this.isRunning = true;
   this.myLooks = [];
+  this.myScans = [];
+  this.myReach = 45;
+  this.myTally = [];
+  for (var d = 0; d <= 85; d++) { this.myTally.push(0); }
   this.isStartupPhase = true;
   this.runTimes = 0;
   this.myTsum = '';
@@ -1851,7 +1854,8 @@ Tsum.prototype.scanBoardQuick = function() {
   var looks = readLooks(srcImg, points);
   var middle = {x: Config.screenResize / 10, y: Config.screenResize / 10};
   var myLook = this.steadyMyLook(readLooks(frame.icon, [middle])[0]);
-  tcs = gatherMine(tcs, looks, myLook);
+  var reach = this.findMyReach(looks.map(function(l) { return Math.sqrt(lookDistance2(l, myLook)); }));
+  tcs = gatherMine(tcs, looks, myLook, reach);
   releaseImage(frame.icon);
   var board = [];
   for(var i in tcs) {
@@ -1916,8 +1920,47 @@ Tsum.prototype.steadyMyLook = function(look) {
   });
 };
 
+// How far from the skill button's picture a tsum may look and still count as My
+// Tsum. That differs from one My Tsum to the next, and with what else is on the
+// board. My Tsum always crowds together nearest to the picture, so cut at the
+// first dip after that crowd, over the last few scans taken together.
+Tsum.prototype.findMyReach = function(distances) {
+  var tally = this.myTally;
+  var scan = distances.map(Math.round).filter(function(d) { return d < tally.length; });
+  scan.forEach(function(d) { tally[d]++; });
+  this.myScans.push(scan);
+  if (this.myScans.length > 30) {
+    this.myScans.shift().forEach(function(d) { tally[d]--; });
+  }
+  if (this.myScans.length < 5) { return this.myReach; }
+  function near(reach) {
+    var sum = 0;
+    for (var d = reach - 5; d <= reach + 5; d++) { sum += tally[d]; }
+    return sum;
+  }
+  var crowd = 0;
+  for (var reach = 10; reach <= 70; reach += 2) {
+    var here = near(reach);
+    crowd = Math.max(crowd, here);
+    if (reach < 32 || here > crowd * 0.7) { continue; }
+    var isDip = true;
+    for (var next = reach + 2; next <= reach + 10 && isDip; next += 2) {
+      isDip = here <= near(next);
+    }
+    if (isDip) {
+      this.myReach = reach;
+      break;
+    }
+  }
+  return this.myReach;
+};
+
 Tsum.prototype.taskPlayGameQuick = function() {
   this.myLooks = [];
+  this.myScans = [];
+  this.myReach = 45;
+  this.myTally = [];
+  for (var d = 0; d <= 85; d++) { this.myTally.push(0); }
   this.requestTsumMonitor();
   log(this.logs.gameStart);
   this.goGamePlayingPage();
