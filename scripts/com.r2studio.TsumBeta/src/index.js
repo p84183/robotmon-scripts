@@ -527,12 +527,11 @@ function findTsums(img) {
   // Calculate scale factor relative to original base size of 200px
   //var scale = imgSize.width / Config.screenResize;
   var scale =  1 ; // Assuming original base size is 200px
-  var hsvImg = clone(img);
+  var colorImg = clone(img);
   var tmpImg = clone(img);
   var grayImg = bgrToGray(tmpImg);
   releaseImage(tmpImg);
   smooth(grayImg, 1, 7);
-  convertColor(hsvImg, 40);
 
   var dp = 1;                             // Lower dp (1 or 2) gives better resolution accuracy at larger sizes
   var minDist = Math.round(20.3 * scale);    // Min distance between circle centers
@@ -543,23 +542,25 @@ function findTsums(img) {
 
   var points = houghCircles(grayImg,3, dp, minDist, param1, param2, minRadius, maxRadius); 
   releaseImage(grayImg);  
-  smooth(hsvImg, 1, 22);
+  // Plain colour, not hue: red sits at both ends of the hue scale, so a blurred
+  // red tsum came out with the hue of a green one and the two were linked.
+  smooth(colorImg, 1, 22);
   var results = [];
   for (var k in points) {
     var p = points[k];
-    var hsv1, hsv2, hsv3, hsv4, hsv5;
-    hsv5 = hsv4 = hsv3 = hsv2 = hsv1 = getImageColor(hsvImg, p.x, p.y);
-    if (p.x - 1 >= 0) { hsv2 = getImageColor(hsvImg, p.x - 1, p.y); }
-    if (p.x + 1 < Config.screenResize) { hsv3 = getImageColor(hsvImg, p.x + 1, p.y); }
-    if (p.y - 1 >= 0) { hsv4 = getImageColor(hsvImg, p.x, p.y - 1); }
-    if (p.y + 1 < Config.screenResize) { hsv5 = getImageColor(hsvImg, p.x, p.y + 1); }
-    var avgb = (hsv1.b + hsv2.b + hsv3.b + hsv4.b + hsv5.b) / 5;
-    var avgg = (hsv1.g + hsv2.g + hsv3.g + hsv4.g + hsv5.g) / 5;
-    var avgr = (hsv1.r + hsv2.r + hsv3.r + hsv4.r + hsv5.r) / 5;
+    var c1, c2, c3, c4, c5;
+    c5 = c4 = c3 = c2 = c1 = getImageColor(colorImg, p.x, p.y);
+    if (p.x - 1 >= 0) { c2 = getImageColor(colorImg, p.x - 1, p.y); }
+    if (p.x + 1 < Config.screenResize) { c3 = getImageColor(colorImg, p.x + 1, p.y); }
+    if (p.y - 1 >= 0) { c4 = getImageColor(colorImg, p.x, p.y - 1); }
+    if (p.y + 1 < Config.screenResize) { c5 = getImageColor(colorImg, p.x, p.y + 1); }
+    var avgb = (c1.b + c2.b + c3.b + c4.b + c5.b) / 5;
+    var avgg = (c1.g + c2.g + c3.g + c4.g + c5.g) / 5;
+    var avgr = (c1.r + c2.r + c3.r + c4.r + c5.r) / 5;
     results.push({x: p.x, y: p.y, z: p.r, b: avgb, g: avgg, r: avgr});
   }
 
-  releaseImage(hsvImg);
+  releaseImage(colorImg);
 
   return results;
 }
