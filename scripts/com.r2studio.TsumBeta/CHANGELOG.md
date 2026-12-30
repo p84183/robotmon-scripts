@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 - Recognize the new pause menu (with the rotation switch) and tap its continue button. "Pause when calculating" got stuck on it before.
+- Recognize My Tsum by the picture on the skill button and link it first, since only My Tsum fills the gauge.
+- Reach Tsums a little further apart, and grow a stuck chain from its other end.
+- Pop bubbles right after the last chain of a scan, so they no longer take the next chains' Tsums along.
 - Link every recognized Tsum type instead of leaving the smallest one out.
 - Find longer chains and never drag through a Tsum an earlier chain already cleared.
 - Take one screenshot per scan instead of four or more, so chains follow each other faster.

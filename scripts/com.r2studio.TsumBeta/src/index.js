@@ -80,7 +80,8 @@ var Config = {
   scanSettleDelay: 650, // ms for the tsums to fall into place before the next scan
   fanInterval: 8000, // ms between two uses of the fan
   skillRearmDelay: 4000, // ms after which a gauge still reading full counts as a new one
-  linkDistance: 40, // farthest two tsums can be apart and still link
+  linkDistance: 45, // farthest two tsums can be apart and still link (the game allows about 47)
+  myReach: 45, // farthest a tsum's look may be from the skill button's picture and still be My Tsum
   maxChain:3,
   debugLogs: false
 };
@@ -92,6 +93,7 @@ var Button = {
   gameQuestionCancel: {x: 400, y: 1352},
   gameQuestionCancel2: {x: 400, y: 1072},
   gameStop: {x: 440, y: 1072},
+  myTsumIcon: {x: 164, y: 1630, scale: 0.74}, // picture on the skill button, and its size against the board's tsums
   gameSkill1: {x: 160, y: 1702},
   gameSkill2: {x: 95, y: 1702},
   gameRand: {x: 985, y: 1652, color: {"a":0,"b":6,"g":180,"r":232}},
@@ -382,6 +384,7 @@ function findLongestChain(group) {
     used[start] = true;
     var chain = [start];
     var cur = start;
+    var turned = false;
     while (chain.length < Config.maxChain) {
       var next = -1, nextFree = Infinity, nextDis = Infinity;
       for (j = 0; j < near[cur].length; j++) {
@@ -398,7 +401,14 @@ function findLongestChain(group) {
           nextDis = cand.dis;
         }
       }
-      if (next === -1) { break; }
+      if (next === -1) {
+        // Stuck: carry on once more from the other end.
+        if (turned) { break; }
+        turned = true;
+        chain.reverse();
+        cur = chain[chain.length - 1];
+        continue;
+      }
       used[next] = true;
       chain.push(next);
       cur = next;
@@ -457,6 +467,59 @@ function findGameBubbles(img) {
     out.push({x: found[k].x, y: found[k].y, r: found[k].r});
   }
   return out;
+}
+
+// What a tsum looks like, as one short list of numbers: the average colour of
+// the middle of its face, then of nearly the whole face. Two averages, because
+// two kinds can share a face colour and differ only around it.
+function readLooks(img, points) {
+  var parts = [9, 17].map(function(size) {
+    var blurred = clone(img);
+    smooth(blurred, 1, size);
+    return blurred;
+  });
+  var looks = points.map(function(p) {
+    var look = [];
+    parts.forEach(function(part) {
+      var c = getImageColor(part, p.x, p.y);
+      look.push(c.b, c.g, c.r);
+    });
+    return look;
+  });
+  parts.forEach(releaseImage);
+  return looks;
+}
+
+// Squared. The phone runs this script slowly, so distances stay squared and
+// everything below compares each look with a handful of kinds, never with every
+// other look.
+function lookDistance2(a, b) {
+  var d0 = a[0] - b[0], d1 = a[1] - b[1], d2 = a[2] - b[2];
+  var d3 = a[3] - b[3], d4 = a[4] - b[4], d5 = a[5] - b[5];
+  return d0 * d0 + d1 * d1 + d2 * d2 + d3 * d3 + d4 * d4 + d5 * d5;
+}
+
+// Pull every tsum that looks like the picture of My Tsum out of its group and
+// into one group of its own. The groups are made by colour alone and tend to
+// split one kind in several, which then never link with each other. A tsum stays
+// where it is when it looks more like the rest of its group than like My Tsum.
+function gatherMine(groups, looks, myLook) {
+  var reach2 = Config.myReach * Config.myReach;
+  var mine = {points: [], mine: true};
+  groups.forEach(function(group) {
+    var mean = [0, 0, 0, 0, 0, 0];
+    group.points.forEach(function(p) {
+      for (var k = 0; k < 6; k++) { mean[k] += looks[p.at][k] / group.points.length; }
+    });
+    var other = group.points.length > 1 && lookDistance2(mean, myLook) > reach2;
+    group.points = group.points.filter(function(p) {
+      var d = lookDistance2(looks[p.at], myLook);
+      if (d > reach2 || (other && lookDistance2(looks[p.at], mean) < d)) { return true; }
+      mine.points.push(p);
+      return false;
+    });
+  });
+  return [mine].concat(groups).filter(function(g) { return g.points.length > 0; });
 }
 
 function findTsums(img) {
@@ -618,6 +681,7 @@ function Tsum(isJP, detect, logs) {
   this.debug = false;
   this.autoLaunch = false;
   this.isRunning = true;
+  this.myLooks = [];
   this.isStartupPhase = true;
   this.runTimes = 0;
   this.myTsum = '';
@@ -970,14 +1034,13 @@ Tsum.prototype.link = function(paths, board) {
       isBubble = true;
     }
     this.linkTsums(path);
-    // Pop whatever the last scan saw the moment a long chain lands
-    //if (path.length >= GameBubbleConfig.minChainForPop) {
-    this.popGameBubbles();
-    //}
     // Linking a full batch of chains can take several seconds; check between
     // chains so a gauge that fills mid-batch fires right away.
     this.maybeAutoTapSkill(board);
   }
+  // Bubbles last: one takes the tsums around it along, and the chains of this
+  // scan that ran through them would be lost.
+  this.popGameBubbles();
   return isBubble;
 }
 
@@ -1736,8 +1799,16 @@ Tsum.prototype.captureFrame = function() {
   var square = cropImage(raw, this.playOffsetX, this.playOffsetY, this.playWidth, this.playHeight);
   var board = resizeImage(square, this.playResizeWidth, this.playResizeHeight);
   releaseImage(square);
+  // The skill button shows a picture of My Tsum, a little smaller than on the
+  // board. Scaled to board size it can be matched against the tsums there.
+  var at = this.toRealXYs(Button.myTsumIcon);
+  var size = Config.screenResize / 5;
+  var span = Math.floor(size * Button.myTsumIcon.scale * this.playWidth / this.playResizeWidth);
+  var face = cropImage(raw, Math.floor(at.x - span / 2), Math.floor(at.y - span / 2), span, span);
+  var icon = resizeImage(face, size, size);
+  releaseImage(face);
   releaseImage(raw);
-  return {status: status, board: board};
+  return {status: status, board: board, icon: icon};
 };
 
 Tsum.prototype.scanBoardQuick = function() {
@@ -1774,14 +1845,20 @@ Tsum.prototype.scanBoardQuick = function() {
   //  ? findGameBubbles(srcImg) : [];
   this.gameBubbles = findGameBubbles(srcImg);
   
+  points.forEach(function(p, at) { p.at = at; });
   var tcs = classifyTsums(points);
   tcs.sort(function(a, b) { return a.points.length > b.points.length ? -1: 1; });
+  var looks = readLooks(srcImg, points);
+  var middle = {x: Config.screenResize / 10, y: Config.screenResize / 10};
+  var myLook = this.steadyMyLook(readLooks(frame.icon, [middle])[0]);
+  tcs = gatherMine(tcs, looks, myLook);
+  releaseImage(frame.icon);
   var board = [];
   for(var i in tcs) {
     var tc = tcs[i];
     for (var j in tc.points) {
       var p = tc.points[j];
-      board.push({tsumIdx: i, x: p.x - (Config.tsumWidth / 2), y: p.y - (Config.tsumWidth / 2)});
+      board.push({tsumIdx: i, x: p.x - (Config.tsumWidth / 2), y: p.y - (Config.tsumWidth / 2), mine: tc.mine === true});
     }
   }
 
@@ -1826,7 +1903,21 @@ Tsum.prototype.confirmGameOver = function() {
   return true;
 }
 
+// The picture on the skill button flashes now and then, and one odd reading
+// would hide every My Tsum of that scan. It is the same picture all round long,
+// so go by the middle value of the last few readings.
+Tsum.prototype.steadyMyLook = function(look) {
+  this.myLooks.push(look);
+  if (this.myLooks.length > 15) { this.myLooks.shift(); }
+  var looks = this.myLooks;
+  return look.map(function(unused, k) {
+    var values = looks.map(function(l) { return l[k]; }).sort(function(a, b) { return a - b; });
+    return values[Math.floor(values.length / 2)];
+  });
+};
+
 Tsum.prototype.taskPlayGameQuick = function() {
+  this.myLooks = [];
   this.requestTsumMonitor();
   log(this.logs.gameStart);
   this.goGamePlayingPage();
@@ -1860,9 +1951,12 @@ Tsum.prototype.taskPlayGameQuick = function() {
     }
     debug(this.logs.calculationPathStart);
     var paths = calculatePaths(board, this.logs);
-    // Top ones first: whatever falls into the gap then comes from above, and
-    // the chains still waiting below stay where they were seen.
-    paths = paths.splice(0, 6).sort(function(a, b) { return a[0].y - b[0].y; });
+    // My Tsum first, since only that fills the gauge. Then the top ones:
+    // whatever falls into the gap comes from above, and the chains still
+    // waiting below stay where they were seen.
+    function mineFirst(a, b) { return (b[0].mine ? 1 : 0) - (a[0].mine ? 1 : 0); }
+    paths.sort(function(a, b) { return mineFirst(a, b) || b.length - a.length; });
+    paths = paths.splice(0, 6).sort(function(a, b) { return mineFirst(a, b) || a[0].y - b[0].y; });
     //var isBubble = this.link(paths);
     // Catch a gauge that filled during the scan/calculation above before linking.
     this.maybeAutoTapSkill(board);
