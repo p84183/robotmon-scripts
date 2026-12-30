@@ -81,6 +81,11 @@ var Config = {
   fanInterval: 8000, // ms between two uses of the fan
   skillRearmDelay: 4000, // ms after which a gauge still reading full counts as a new one
   linkDistance: 45, // farthest two tsums can be apart and still link (the game allows about 47)
+  kindReach: 45, // farthest a tsum's look may be from a kind already known this round and still be that kind
+  newKindReach: 35, // the same for a kind only just met: tighter, two kinds can be as close as 49
+  sameKindReach: 30, // two kinds closer than this are one kind met twice
+  kindSeen: 12, // tsums seen of a kind before it counts as known
+  kindMemory: 60, // how many tsums a kind's average look goes back
   myReach: 45, // farthest a tsum's look may be from the skill button's picture and still be My Tsum
   maxChain:3,
   debugLogs: false
@@ -527,7 +532,6 @@ function findTsums(img) {
   // Calculate scale factor relative to original base size of 200px
   //var scale = imgSize.width / Config.screenResize;
   var scale =  1 ; // Assuming original base size is 200px
-  var colorImg = clone(img);
   var tmpImg = clone(img);
   var grayImg = bgrToGray(tmpImg);
   releaseImage(tmpImg);
@@ -542,88 +546,53 @@ function findTsums(img) {
 
   var points = houghCircles(grayImg,3, dp, minDist, param1, param2, minRadius, maxRadius); 
   releaseImage(grayImg);  
-  // Plain colour, not hue: red sits at both ends of the hue scale, so a blurred
-  // red tsum came out with the hue of a green one and the two were linked.
-  smooth(colorImg, 1, 22);
   var results = [];
   for (var k in points) {
-    var p = points[k];
-    var c1, c2, c3, c4, c5;
-    c5 = c4 = c3 = c2 = c1 = getImageColor(colorImg, p.x, p.y);
-    if (p.x - 1 >= 0) { c2 = getImageColor(colorImg, p.x - 1, p.y); }
-    if (p.x + 1 < Config.screenResize) { c3 = getImageColor(colorImg, p.x + 1, p.y); }
-    if (p.y - 1 >= 0) { c4 = getImageColor(colorImg, p.x, p.y - 1); }
-    if (p.y + 1 < Config.screenResize) { c5 = getImageColor(colorImg, p.x, p.y + 1); }
-    var avgb = (c1.b + c2.b + c3.b + c4.b + c5.b) / 5;
-    var avgg = (c1.g + c2.g + c3.g + c4.g + c5.g) / 5;
-    var avgr = (c1.r + c2.r + c3.r + c4.r + c5.r) / 5;
-    results.push({x: p.x, y: p.y, z: p.r, b: avgb, g: avgg, r: avgr});
+    results.push({x: points[k].x, y: points[k].y});
   }
-
-  releaseImage(colorImg);
-
   return results;
 }
 
-function distance3D(p1, p2) {
-  var d = Math.sqrt((p1.b-p2.b)*(p1.b-p2.b) + (p1.g-p2.g)*(p1.g-p2.g) + (p1.r-p2.r)*(p1.r-p2.r));
-  if (Math.abs(p1.b - p2.b) < 20) { d -= 10; }
-  if (Math.abs(p1.g - p2.g) < 20) { d -= 10; }
-  if (p1.r < 120 && p2.r < 120) { d -= 20; }
-  return d;
+// The nearest of these kinds, or null when none is within reach.
+function nearestKind(kinds, look, reach) {
+  var best = null;
+  var min = reach * reach;
+  kinds.forEach(function(kind) {
+    var d = lookDistance2(kind.look, look);
+    if (d < min) { min = d; best = kind; }
+  });
+  return best;
 }
 
-
-function classifyTsums(points) {
-
-  var  threshold = 15;
-  if (!Array.isArray(points) || points.length === 0) {
-    return [];
-  }
-
-  var clusters = [];
-
-  for (var i = 0; i < points.length; i++) {
-    var p = points[i];
-    var bestCluster = null;
-    var minDistance = Infinity;
-
-    // Find the CLOSEST existing cluster within threshold
-    for (var j = 0; j < clusters.length; j++) {
-      var cluster = clusters[j];
-      var d = distance3D(cluster, p);
-
-      if (d < threshold && d < minDistance) {
-        minDistance = d;
-        bestCluster = cluster;
-      }
+// Sort the tsums of one scan into kinds. A round has the same few kinds from
+// start to end, so they are remembered in kinds between scans: a tsum in odd
+// light then still joins its own kind instead of starting another one, which
+// would never link with the rest.
+function groupByKind(kinds, points, looks) {
+  var known = kinds.filter(function(kind) { return kind.seen >= Config.kindSeen; });
+  kinds.forEach(function(kind) { kind.points = []; });
+  points.forEach(function(p) {
+    var look = looks[p.at];
+    var kind = nearestKind(known, look, Config.kindReach) || nearestKind(kinds, look, Config.newKindReach);
+    if (kind == null) {
+      kind = {look: look, seen: 0, points: []};
+      kinds.push(kind);
     }
+    kind.points.push(p);
+    kind.seen = Math.min(kind.seen + 1, Config.kindMemory);
+    kind.look = kind.look.map(function(v, k) { return v + (look[k] - v) / kind.seen; });
+  });
+  var groups = kinds.filter(function(kind) { return kind.points.length > 0; })
+    .map(function(kind) { return {points: kind.points}; });
 
-    if (bestCluster) {
-      // Add point to closest cluster & update running average color
-      bestCluster.points.push(p);
-      var count = bestCluster.points.length;
-      bestCluster.sumb += p.b;
-      bestCluster.sumg += p.g;
-      bestCluster.sumr += p.r;
-      bestCluster.b = bestCluster.sumb / count;
-      bestCluster.g = bestCluster.sumg / count;
-      bestCluster.r = bestCluster.sumr / count;
-    } else {
-      // Start a new cluster
-      clusters.push({
-        sumb: p.b,
-        sumg: p.g,
-        sumr: p.r,
-        b: p.b,
-        g: p.g,
-        r: p.r,
-        points: [p]
-      });
-    }
-  }
-
-  return clusters;
+  // Forget passers-by (a coin, a bubble, a flash) and kinds met twice.
+  var kept = [];
+  kinds.sort(function(a, b) { return b.seen - a.seen; }).forEach(function(kind) {
+    var passing = kind.points.length === 0 && kind.seen < Config.kindSeen;
+    if (!passing && nearestKind(kept, kind.look, Config.sameKindReach) == null) { kept.push(kind); }
+  });
+  kinds.splice.apply(kinds, [0, kinds.length].concat(kept));
+  return groups;
 }
 
 // A letterbox row is black across the whole width. Probing a single column is
@@ -683,6 +652,7 @@ function Tsum(isJP, detect, logs) {
   this.autoLaunch = false;
   this.isRunning = true;
   this.myLooks = [];
+  this.kinds = [];
   this.isStartupPhase = true;
   this.runTimes = 0;
   this.myTsum = '';
@@ -1850,9 +1820,9 @@ Tsum.prototype.scanBoardQuick = function() {
   this.gameBubbles = findGameBubbles(srcImg);
   
   points.forEach(function(p, at) { p.at = at; });
-  var tcs = classifyTsums(points);
-  tcs.sort(function(a, b) { return a.points.length > b.points.length ? -1: 1; });
   var looks = readLooks(srcImg, points);
+  var tcs = groupByKind(this.kinds, points, looks);
+  tcs.sort(function(a, b) { return b.points.length - a.points.length; });
   var middle = {x: Config.screenResize / 10, y: Config.screenResize / 10};
   var myLook = this.steadyMyLook(readLooks(frame.icon, [middle])[0]);
   tcs = gatherMine(tcs, looks, myLook);
@@ -1922,6 +1892,7 @@ Tsum.prototype.steadyMyLook = function(look) {
 
 Tsum.prototype.taskPlayGameQuick = function() {
   this.myLooks = [];
+  this.kinds = [];
   this.requestTsumMonitor();
   log(this.logs.gameStart);
   this.goGamePlayingPage();
