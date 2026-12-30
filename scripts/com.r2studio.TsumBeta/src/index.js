@@ -80,6 +80,7 @@ var Config = {
   scanSettleDelay: 650, // ms for the tsums to fall into place before the next scan
   fanInterval: 8000, // ms between two uses of the fan
   skillRearmDelay: 4000, // ms after which a gauge still reading full counts as a new one
+  bubbleReach: 45, // tsums this near to a bubble are left for it to pop
   linkDistance: 45, // farthest two tsums can be apart and still link (the game allows about 47)
   myReach: 45, // farthest a tsum's look may be from the skill button's picture and still be My Tsum
   maxChain:3,
@@ -1025,6 +1026,21 @@ Tsum.prototype.maybeAutoTapSkill = function(board) {
   // the chains. The play loop fires those from the scan's own capture instead.
 };
 
+// Leave out the chains that would use up the tsums around a bubble, which clears
+// more the more it has around it. When no other chain is left they all stay:
+// a bubble scores best while a chain is still clearing.
+Tsum.prototype.sparedForBubbles = function(paths) {
+  var bubbles = this.gameBubbles || [], half = Config.tsumWidth / 2;
+  var away = paths.filter(function(path) {
+    return !path.some(function(t) {
+      return bubbles.some(function(b) {
+        return getDistance({x: t.x + half, y: t.y + half}, b) < Config.bubbleReach * Config.bubbleReach;
+      });
+    });
+  });
+  return away.length > 0 ? away : paths;
+}
+
 Tsum.prototype.link = function(paths, board) {
   var isBubble = false;
   for (var i in paths) {
@@ -1960,6 +1976,9 @@ Tsum.prototype.taskPlayGameQuick = function() {
     // waiting below stay where they were seen.
     function mineFirst(a, b) { return (b[0].mine ? 1 : 0) - (a[0].mine ? 1 : 0); }
     paths.sort(function(a, b) { return mineFirst(a, b) || b.length - a.length; });
+    if (this.skillType === 'block_tiara_minnie_plus_s') {
+      paths = this.sparedForBubbles(paths);
+    }
     paths = paths.splice(0, 6).sort(function(a, b) { return mineFirst(a, b) || a[0].y - b[0].y; });
     //var isBubble = this.link(paths);
     // Catch a gauge that filled during the scan/calculation above before linking.
