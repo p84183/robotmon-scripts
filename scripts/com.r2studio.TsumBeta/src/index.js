@@ -522,6 +522,100 @@ function gatherMine(groups, looks, myLook) {
   return [mine].concat(groups).filter(function(g) { return g.points.length > 0; });
 }
 
+// Classify by the known number of kinds on the board (4 with the 5>4 item,
+// otherwise 5) instead of by a colour threshold alone. The threshold version
+// splits one kind into several groups that then never link with each other;
+// here every tsum belongs to exactly one kind, and My Tsum is whichever kind
+// looks most like the skill button's picture -- a relative call, so a My Tsum
+// whose look sits far from its own icon (McQueen, boundary around 58-62
+// against the fixed reach of 45) is still recognised. The My centre is the
+// mean look of the few tsums nearest the icon, which removes the icon's own
+// offset from the board's looks, and then stays fixed so the label cannot
+// drift onto another kind. The other centres start from the colour
+// clusters' mean looks, farthest first, so split clusters of a kind already
+// chosen are passed over. Returns null
+// when the board is too sparse or too degenerate to trust, and the caller
+// falls back to gatherMine.
+function classifyByKind(points, looks, myLook, kindCount, seedGroups) {
+  if (!kindCount || kindCount < 2 || points.length < kindCount * 3) {
+    return null;
+  }
+  var nearestMine = points.slice().sort(function(a, b) {
+    return lookDistance2(looks[a.at], myLook) - lookDistance2(looks[b.at], myLook);
+  }).slice(0, 3);
+  var mineCenter = [0, 0, 0, 0, 0, 0];
+  nearestMine.forEach(function(pt) {
+    for (var k = 0; k < 6; k++) { mineCenter[k] += looks[pt.at][k] / nearestMine.length; }
+  });
+  var centers = [mineCenter];
+  var candidates = [];
+  seedGroups.forEach(function(group) {
+    // A cluster of one or two is as likely a misdetection or a bubble as a
+    // kind; seeding a centre on it wastes a kind and merges two real ones.
+    if (group.points.length < 3) { return; }
+    var mean = [0, 0, 0, 0, 0, 0];
+    group.points.forEach(function(pt) {
+      for (var k = 0; k < 6; k++) { mean[k] += looks[pt.at][k] / group.points.length; }
+    });
+    candidates.push(mean);
+  });
+  while (centers.length < kindCount && candidates.length > 0) {
+    var bestAt = -1, bestDist = -1;
+    candidates.forEach(function(cand, at) {
+      var nearest = Infinity;
+      centers.forEach(function(center) {
+        nearest = Math.min(nearest, lookDistance2(cand, center));
+      });
+      if (nearest > bestDist) { bestDist = nearest; bestAt = at; }
+    });
+    if (bestDist <= 0) { break; }
+    centers.push(candidates.splice(bestAt, 1)[0]);
+  }
+  if (centers.length < kindCount) { return null; }
+
+  var groups = null;
+  for (var iter = 0; iter < 8; iter++) {
+    groups = centers.map(function(center, i) {
+      return {points: [], mine: i === 0};
+    });
+    var farthest = null, farthestDist = -1;
+    points.forEach(function(pt) {
+      var best = 0, bestD = Infinity;
+      centers.forEach(function(center, i) {
+        var d = lookDistance2(looks[pt.at], center);
+        if (d < bestD) { bestD = d; best = i; }
+      });
+      groups[best].points.push(pt);
+      if (bestD > farthestDist) { farthestDist = bestD; farthest = pt; }
+    });
+    if (iter === 7) { break; }
+    var empty = -1;
+    groups.forEach(function(group, i) {
+      if (i > 0 && group.points.length === 0) { empty = i; }
+    });
+    if (empty > 0) {
+      // A centre nobody chose was seeded on a split or an outlier; move it
+      // to the tsum its current kind explains worst and try again.
+      centers[empty] = looks[farthest.at].slice();
+      continue;
+    }
+    centers = centers.map(function(center, i) {
+      if (i === 0) { return center; }
+      var mean = [0, 0, 0, 0, 0, 0];
+      groups[i].points.forEach(function(pt) {
+        for (var k = 0; k < 6; k++) { mean[k] += looks[pt.at][k] / groups[i].points.length; }
+      });
+      return mean;
+    });
+  }
+  if (groups[0].points.length === 0) { return null; }
+  var degenerate = groups.some(function(group) {
+    return group.points.length > points.length * 0.6;
+  });
+  if (degenerate) { return null; }
+  return groups.filter(function(group) { return group.points.length > 0; });
+}
+
 function findTsums(img) {
   //var imgSize = getImageSize(img);
   // Calculate scale factor relative to original base size of 200px
@@ -1836,7 +1930,9 @@ Tsum.prototype.scanBoardQuick = function() {
     this.tap(Button.gamePause);
   }
 
+  var scanT0 = Date.now();
   var points = findTsums(srcImg);
+  var scanT1 = Date.now();
   // Read bubble positions off this same capture and remember them, so popping
   // one after a chain is taps only -- no screenshot in the middle of a batch,
   // which would stall the link cadence and the combo timer with it. Bubbles
@@ -1844,14 +1940,28 @@ Tsum.prototype.scanBoardQuick = function() {
   //this.gameBubbles = this.skillType === 'block_tiara_minnie_plus_s'
   //  ? findGameBubbles(srcImg) : [];
   this.gameBubbles = findGameBubbles(srcImg);
-  
+  var scanT2 = Date.now();
+
   points.forEach(function(p, at) { p.at = at; });
   var tcs = classifyTsums(points);
   tcs.sort(function(a, b) { return a.points.length > b.points.length ? -1: 1; });
   var looks = readLooks(srcImg, points);
   var middle = {x: Config.screenResize / 10, y: Config.screenResize / 10};
   var myLook = this.steadyMyLook(readLooks(frame.icon, [middle])[0]);
-  tcs = gatherMine(tcs, looks, myLook);
+  var byKind = classifyByKind(points, looks, myLook, this.tsumCount, tcs);
+  var gathered = gatherMine(tcs, looks, myLook);
+  var gatheredMine = gathered.length > 0 && gathered[0].mine
+    ? gathered[0].points.length : 0;
+  // Trust the kind-count result unless it finds far fewer My Tsums than the
+  // threshold version, or the board is mostly My Tsum already (a skill that
+  // converts the board), where forcing other kinds would split them apart.
+  var useByKind = byKind !== null
+    && byKind[0].points.length * 2 >= gatheredMine
+    && gatheredMine * 2 < points.length;
+  tcs = useByKind ? byKind : gathered;
+  this._classifyMode = useByKind ? 'kind' : 'reach';
+  this._scanMs = 'find ' + (scanT1 - scanT0) + ' bubble ' + (scanT2 - scanT1)
+    + ' classify ' + (Date.now() - scanT2);
   releaseImage(frame.icon);
   var board = [];
   for(var i in tcs) {
@@ -1919,6 +2029,14 @@ Tsum.prototype.steadyMyLook = function(look) {
 Tsum.prototype.taskPlayGameQuick = function() {
   this.myLooks = [];
   this.requestTsumMonitor();
+  // The settings decide what a game's score can be compared against, and
+  // they were not recorded anywhere; one line per game settles it.
+  log('[Settings] skillType ' + this.skillType + ' level ' + this.skillLevel
+    + ' maxChain ' + Config.maxChain + ' tsumCount ' + this.tsumCount
+    + ' coin ' + this.coinItem + ' useFan ' + this.useFan
+    + ' clearBubbles ' + this.clearBubbles + ' pause ' + this.isPause
+    + ' skillWait ' + (this.skillInterval / 1000) + 's'
+    + ' skillAutoTap ' + this.skillAutoTap);
   log(this.logs.gameStart);
   this.goGamePlayingPage();
   log(this.logs.fastGaming);
@@ -1957,6 +2075,15 @@ Tsum.prototype.taskPlayGameQuick = function() {
     function mineFirst(a, b) { return (b[0].mine ? 1 : 0) - (a[0].mine ? 1 : 0); }
     paths.sort(function(a, b) { return mineFirst(a, b) || b.length - a.length; });
     paths = paths.splice(0, 6).sort(function(a, b) { return mineFirst(a, b) || a[0].y - b[0].y; });
+    // One line per scan: the samples a game actually gives for judging a
+    // change, instead of the final score alone.
+    var mineCount = board.filter(function(t) { return t.mine; }).length;
+    log('[Scan] board ' + board.length + ' mine ' + mineCount
+      + ' mode ' + this._classifyMode + ' skill ' + this.frameSkill
+      + ' paths ' + paths.map(function(path) {
+          return path.length + (path[0].mine ? '*' : '');
+        }).join(',')
+      + ' ms ' + this._scanMs);
     //var isBubble = this.link(paths);
     // Catch a gauge that filled during the scan/calculation above before linking.
     this.maybeAutoTapSkill(board);
