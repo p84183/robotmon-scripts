@@ -1026,7 +1026,7 @@ Tsum.prototype.maybeAutoTapSkill = function(board) {
 
 Tsum.prototype.link = function(paths, board) {
   var isBubble = false;
-  var linked = [];
+  var linked = [], half = Config.tsumWidth / 2;
   for (var i in paths) {
     var path = paths[i];
     // >= 7 should be correct, but practically the real chain is always shorter
@@ -1036,18 +1036,19 @@ Tsum.prototype.link = function(paths, board) {
     }
     var startedAt = Date.now();
     this.linkTsums(path);
-    linked.push((startedAt - this._scanAt) + '+' + (Date.now() - startedAt) + (path[0].mine ? '*' : '')
-      + ' ' + path.map(function(t) { return Math.round(t.x) + '.' + Math.round(t.y); }).join(','));
+    linked.push((startedAt - this._scanAt) + '+' + (Date.now() - startedAt) + (path[0].mine ? '*' : '') + '#' + path[0].tsumIdx
+      + ' ' + path.map(function(t) { return Math.round(t.x + half) + '.' + Math.round(t.y + half); }).join(','));
     // Linking a full batch of chains can take several seconds; check between
     // chains so a gauge that fills mid-batch fires right away.
     this.maybeAutoTapSkill(board);
+    if (this.skillFiredAt >= startedAt) { linked.push('skill'); }
   }
   // Bubbles last: one takes the tsums around it along, and the chains of this
   // scan that ran through them would be lost.
   this.popGameBubbles();
   // Where and when every chain was dragged, to look up in a screen recording
   // whether it cleared. Written once, after the last chain, to not slow them.
-  log('[Link] scan ' + this._scanAt + ' | ' + linked.join(' | '));
+  log('[Link] scan ' + this._scanAt + ' shot ' + this._shotAt + ' fever ' + this._fever + ' | ' + (linked.join(' | ') || 'none'));
   return isBubble;
 }
 
@@ -1821,14 +1822,28 @@ Tsum.prototype.captureFrame = function() {
   return {status: status, board: board, icon: icon};
 };
 
+// How full the Fever bar is in percent, with an F while Fever runs. For the log
+// only. The row lies below the bar's shine and mostly clear of falling tsums;
+// the panel around the bar is blue, and goes dark during Fever.
+Tsum.prototype.readFeverBar = function(img) {
+  var full = 0;
+  for (; full < 21; full++) {
+    var c = this.getColor(img, {x: 345 + full * 18.5, y: 1668});
+    if (Math.max(c.r, c.g) <= 150) { break; }
+  }
+  return Math.round(full * 100 / 21) + (this.getColor(img, {x: 303, y: 1686}).b > 100 ? '' : 'F');
+}
+
 Tsum.prototype.scanBoardQuick = function() {
   // load game tsums
   var startTime = Date.now();
   // One capture answers everything a scan needs to know. The phone hands out a
   // new screenshot only about three times a second, so every extra one costs
   // as much time as linking a chain.
+  this._shotAt = startTime;
   var frame = this.captureFrame();
   var srcImg = frame.board;
+  this._fever = this.readFeverBar(frame.status);
   this.frameIsPlaying = this.imageMatchesPage(frame.status, 'GamePlaying');
   this.frameSkill = this.checkSkillReadiness(frame.status, Button.gameSkill1);
   if (this.skillType === 'block_pair_tsum'
