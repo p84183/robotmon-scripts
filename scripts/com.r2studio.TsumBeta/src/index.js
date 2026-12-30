@@ -78,6 +78,7 @@ var Config = {
   gameContinueDelay: 400,
   colors: [[255,0,0], [0,255,0], [0,0,255], [0,255,255], [255,0,255]],
   scanSettleDelay: 650, // ms for the tsums to fall into place before the next scan
+  skillSettleDelay: 1850, // the same after a skill, whose big gap takes longer to fill
   fanInterval: 8000, // ms between two uses of the fan
   skillRearmDelay: 4000, // ms after which a gauge still reading full counts as a new one
   linkDistance: 45, // farthest two tsums can be apart and still link (the game allows about 47)
@@ -1945,7 +1946,7 @@ Tsum.prototype.taskPlayGameQuick = function() {
           clearBubbles++;
         }
         this.runTimes++;
-        this.sleep(Config.scanSettleDelay);
+        this.sleep(Config.skillSettleDelay);
         continue;
       }
     }
