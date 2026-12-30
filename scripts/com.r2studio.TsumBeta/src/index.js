@@ -81,7 +81,7 @@ var Config = {
   fanInterval: 8000, // ms between two uses of the fan
   skillRearmDelay: 4000, // ms after which a gauge still reading full counts as a new one
   linkDistance: 45, // farthest two tsums can be apart and still link (the game allows about 47)
-  myReach: 45, // farthest a tsum's look may be from the skill button's picture and still be My Tsum
+  kindReach: 50, // farthest a tsum's look may be from its kind's and still count as that kind
   maxChain:3,
   debugLogs: false
 };
@@ -499,121 +499,42 @@ function lookDistance2(a, b) {
   return d0 * d0 + d1 * d1 + d2 * d2 + d3 * d3 + d4 * d4 + d5 * d5;
 }
 
-// Pull every tsum that looks like the picture of My Tsum out of its group and
-// into one group of its own. The groups are made by colour alone and tend to
-// split one kind in several, which then never link with each other. A tsum stays
-// where it is when it looks more like the rest of its group than like My Tsum.
-function gatherMine(groups, looks, myLook) {
-  var reach2 = Config.myReach * Config.myReach;
-  var mine = {points: [], mine: true};
-  groups.forEach(function(group) {
-    var mean = [0, 0, 0, 0, 0, 0];
-    group.points.forEach(function(p) {
-      for (var k = 0; k < 6; k++) { mean[k] += looks[p.at][k] / group.points.length; }
-    });
-    var other = group.points.length > 1 && lookDistance2(mean, myLook) > reach2;
-    group.points = group.points.filter(function(p) {
-      var d = lookDistance2(looks[p.at], myLook);
-      if (d > reach2 || (other && lookDistance2(looks[p.at], mean) < d)) { return true; }
-      mine.points.push(p);
-      return false;
-    });
-  });
-  return [mine].concat(groups).filter(function(g) { return g.points.length > 0; });
-}
-
-// Classify by the known number of kinds on the board (4 with the 5>4 item,
-// otherwise 5) instead of by a colour threshold alone. The threshold version
-// splits one kind into several groups that then never link with each other;
-// here every tsum belongs to exactly one kind, and My Tsum is whichever kind
-// looks most like the skill button's picture -- a relative call, so a My Tsum
-// whose look sits far from its own icon (McQueen, boundary around 58-62
-// against the fixed reach of 45) is still recognised. The My centre is the
-// mean look of the few tsums nearest the icon, which removes the icon's own
-// offset from the board's looks, and then stays fixed so the label cannot
-// drift onto another kind. The other centres start from the colour
-// clusters' mean looks, farthest first, so split clusters of a kind already
-// chosen are passed over. Returns null
-// when the board is too sparse or too degenerate to trust, and the caller
-// falls back to gatherMine.
-function classifyByKind(points, looks, myLook, kindCount, seedGroups) {
-  if (!kindCount || kindCount < 2 || points.length < kindCount * 3) {
-    return null;
-  }
-  var nearestMine = points.slice().sort(function(a, b) {
-    return lookDistance2(looks[a.at], myLook) - lookDistance2(looks[b.at], myLook);
-  }).slice(0, 3);
-  var mineCenter = [0, 0, 0, 0, 0, 0];
-  nearestMine.forEach(function(pt) {
-    for (var k = 0; k < 6; k++) { mineCenter[k] += looks[pt.at][k] / nearestMine.length; }
-  });
-  var centers = [mineCenter];
-  var candidates = [];
-  seedGroups.forEach(function(group) {
-    // A cluster of one or two is as likely a misdetection or a bubble as a
-    // kind; seeding a centre on it wastes a kind and merges two real ones.
-    if (group.points.length < 3) { return; }
-    var mean = [0, 0, 0, 0, 0, 0];
-    group.points.forEach(function(pt) {
-      for (var k = 0; k < 6; k++) { mean[k] += looks[pt.at][k] / group.points.length; }
-    });
-    candidates.push(mean);
-  });
-  while (centers.length < kindCount && candidates.length > 0) {
-    var bestAt = -1, bestDist = -1;
-    candidates.forEach(function(cand, at) {
-      var nearest = Infinity;
-      centers.forEach(function(center) {
-        nearest = Math.min(nearest, lookDistance2(cand, center));
-      });
-      if (nearest > bestDist) { bestDist = nearest; bestAt = at; }
-    });
-    if (bestDist <= 0) { break; }
-    centers.push(candidates.splice(bestAt, 1)[0]);
-  }
-  if (centers.length < kindCount) { return null; }
-
-  var groups = null;
-  for (var iter = 0; iter < 8; iter++) {
-    groups = centers.map(function(center, i) {
-      return {points: [], mine: i === 0};
-    });
-    var farthest = null, farthestDist = -1;
-    points.forEach(function(pt) {
-      var best = 0, bestD = Infinity;
-      centers.forEach(function(center, i) {
-        var d = lookDistance2(looks[pt.at], center);
-        if (d < bestD) { bestD = d; best = i; }
-      });
-      groups[best].points.push(pt);
-      if (bestD > farthestDist) { farthestDist = bestD; farthest = pt; }
-    });
-    if (iter === 7) { break; }
-    var empty = -1;
-    groups.forEach(function(group, i) {
-      if (i > 0 && group.points.length === 0) { empty = i; }
-    });
-    if (empty > 0) {
-      // A centre nobody chose was seeded on a split or an outlier; move it
-      // to the tsum its current kind explains worst and try again.
-      centers[empty] = looks[farthest.at].slice();
-      continue;
-    }
-    centers = centers.map(function(center, i) {
-      if (i === 0) { return center; }
-      var mean = [0, 0, 0, 0, 0, 0];
-      groups[i].points.forEach(function(pt) {
-        for (var k = 0; k < 6; k++) { mean[k] += looks[pt.at][k] / groups[i].points.length; }
-      });
-      return mean;
+// Sort the tsums into kinds by look, My Tsum first. My Tsum starts from the few
+// looks nearest the skill button's picture, which lies a little off the board's
+// own looks; the others start from the colour clusters, which split one kind in
+// several, so a cluster close to a kind already known adds nothing. A tsum that
+// looks like none of them (covered by an effect, or no tsum at all) is left out.
+function groupByKind(points, looks, myLook, clusters) {
+  var reach2 = Config.kindReach * Config.kindReach;
+  function meanLook(some) {
+    return myLook.map(function(unused, k) {
+      return some.reduce(function(sum, p) { return sum + looks[p.at][k]; }, 0) / some.length;
     });
   }
-  if (groups[0].points.length === 0) { return null; }
-  var degenerate = groups.some(function(group) {
-    return group.points.length > points.length * 0.6;
+  // The kind nearest to a look, or -1 when all are out of reach.
+  function nearestKind(look) {
+    var best = -1, bestD = reach2;
+    kinds.forEach(function(kind, i) {
+      var d = lookDistance2(look, kind.look);
+      if (d <= bestD) { bestD = d; best = i; }
+    });
+    return best;
+  }
+  var likeMine = points.map(function(p) {
+    return {at: p.at, d: lookDistance2(looks[p.at], myLook)};
+  }).filter(function(p) { return p.d <= reach2; })
+    .sort(function(a, b) { return a.d - b.d; }).slice(0, 3);
+  var kinds = [{look: likeMine.length ? meanLook(likeMine) : myLook, points: [], mine: true}];
+  clusters.forEach(function(cluster) {
+    if (cluster.points.length < 2) { return; }
+    var look = meanLook(cluster.points);
+    if (nearestKind(look) < 0) { kinds.push({look: look, points: [], mine: false}); }
   });
-  if (degenerate) { return null; }
-  return groups.filter(function(group) { return group.points.length > 0; });
+  points.forEach(function(p) {
+    var i = nearestKind(looks[p.at]);
+    if (i >= 0) { kinds[i].points.push(p); }
+  });
+  return kinds;
 }
 
 function findTsums(img) {
@@ -1948,18 +1869,7 @@ Tsum.prototype.scanBoardQuick = function() {
   var looks = readLooks(srcImg, points);
   var middle = {x: Config.screenResize / 10, y: Config.screenResize / 10};
   var myLook = this.steadyMyLook(readLooks(frame.icon, [middle])[0]);
-  var byKind = classifyByKind(points, looks, myLook, this.tsumCount, tcs);
-  var gathered = gatherMine(tcs, looks, myLook);
-  var gatheredMine = gathered.length > 0 && gathered[0].mine
-    ? gathered[0].points.length : 0;
-  // Trust the kind-count result unless it finds far fewer My Tsums than the
-  // threshold version, or the board is mostly My Tsum already (a skill that
-  // converts the board), where forcing other kinds would split them apart.
-  var useByKind = byKind !== null
-    && byKind[0].points.length * 2 >= gatheredMine
-    && gatheredMine * 2 < points.length;
-  tcs = useByKind ? byKind : gathered;
-  this._classifyMode = useByKind ? 'kind' : 'reach';
+  tcs = groupByKind(points, looks, myLook, tcs);
   this._scanMs = 'find ' + (scanT1 - scanT0) + ' bubble ' + (scanT2 - scanT1)
     + ' classify ' + (Date.now() - scanT2);
   releaseImage(frame.icon);
@@ -1968,7 +1878,7 @@ Tsum.prototype.scanBoardQuick = function() {
     var tc = tcs[i];
     for (var j in tc.points) {
       var p = tc.points[j];
-      board.push({tsumIdx: i, x: p.x - (Config.tsumWidth / 2), y: p.y - (Config.tsumWidth / 2), mine: tc.mine === true});
+      board.push({tsumIdx: i, x: p.x - (Config.tsumWidth / 2), y: p.y - (Config.tsumWidth / 2), mine: tc.mine});
     }
   }
 
@@ -2079,7 +1989,7 @@ Tsum.prototype.taskPlayGameQuick = function() {
     // change, instead of the final score alone.
     var mineCount = board.filter(function(t) { return t.mine; }).length;
     log('[Scan] board ' + board.length + ' mine ' + mineCount
-      + ' mode ' + this._classifyMode + ' skill ' + this.frameSkill
+      + ' skill ' + this.frameSkill
       + ' paths ' + paths.map(function(path) {
           return path.length + (path[0].mine ? '*' : '');
         }).join(',')
