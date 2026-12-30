@@ -382,6 +382,12 @@ function saveLocale(locale) {
     }
 }
 
+// Tsums whose skill makes the bubbles worth sparing. Choosing a skill type sets
+// the switch to match; it can still be changed by hand afterwards.
+function sparesBubbles(skillType) {
+    return skillType === 'block_tiara_minnie_plus_s';
+}
+
 function loadSettings(settings) {
     if (localStorage === undefined) {
         return;
@@ -394,6 +400,9 @@ function loadSettings(settings) {
         recordSettings = JSON.parse(settingsJSON);
         if (!recordSettings) {
             return;
+        }
+        if (recordSettings['spareBubbles'] === undefined) {
+            recordSettings['spareBubbles'] = sparesBubbles(recordSettings['skillType']);
         }
         (function () {
             for (var k1 in settings) {
@@ -553,6 +562,9 @@ function genSettings(jContainer, settings) {
                             setting.default = key;
                             jDropdownBtn.text(itemTitle);
                             jDropdown.removeClass('show');
+                            if (setting.key === 'skillType') {
+                                $('.spareBubbles').prop('checked', sparesBubbles(key));
+                            }
                             saveSettings(settings);
                         }
                     })(jDropdown, jDropdownBtn, itemTitle, setting, item.key));
