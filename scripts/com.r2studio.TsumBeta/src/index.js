@@ -1026,6 +1026,7 @@ Tsum.prototype.maybeAutoTapSkill = function(board) {
 
 Tsum.prototype.link = function(paths, board) {
   var isBubble = false;
+  var linked = [];
   for (var i in paths) {
     var path = paths[i];
     // >= 7 should be correct, but practically the real chain is always shorter
@@ -1033,7 +1034,10 @@ Tsum.prototype.link = function(paths, board) {
     if (path.length >= 12) {
       isBubble = true;
     }
+    var startedAt = Date.now();
     this.linkTsums(path);
+    linked.push((startedAt - this._scanAt) + '+' + (Date.now() - startedAt) + (path[0].mine ? '*' : '')
+      + ' ' + path.map(function(t) { return Math.round(t.x) + '.' + Math.round(t.y); }).join(','));
     // Linking a full batch of chains can take several seconds; check between
     // chains so a gauge that fills mid-batch fires right away.
     this.maybeAutoTapSkill(board);
@@ -1041,6 +1045,9 @@ Tsum.prototype.link = function(paths, board) {
   // Bubbles last: one takes the tsums around it along, and the chains of this
   // scan that ran through them would be lost.
   this.popGameBubbles();
+  // Where and when every chain was dragged, to look up in a screen recording
+  // whether it cleared. Written once, after the last chain, to not slow them.
+  log('[Link] scan ' + this._scanAt + ' | ' + linked.join(' | '));
   return isBubble;
 }
 
@@ -1839,6 +1846,7 @@ Tsum.prototype.scanBoardQuick = function() {
     this.tap(Button.gamePause);
   }
 
+  this._scanAt = Date.now();
   var points = findTsums(srcImg);
   // Read bubble positions off this same capture and remember them, so popping
   // one after a chain is taps only -- no screenshot in the middle of a batch,
