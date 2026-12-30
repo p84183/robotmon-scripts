@@ -78,7 +78,6 @@ var Config = {
   gameContinueDelay: 400,
   colors: [[255,0,0], [0,255,0], [0,0,255], [0,255,255], [255,0,255]],
   scanSettleDelay: 650, // ms for the tsums to fall into place before the next scan
-  skillSettleDelay: 1850, // the same after a skill, whose big gap takes longer to fill
   fanInterval: 8000, // ms between two uses of the fan
   skillRearmDelay: 4000, // ms after which a gauge still reading full counts as a new one
   linkDistance: 45, // farthest two tsums can be apart and still link (the game allows about 47)
@@ -1715,6 +1714,9 @@ Tsum.prototype.useSkill = function(board, seen) {
     // this.clearAllBubbles(600, 0, 1000, 300);
   } else if (this.skillType === 'block_tiara_minnie_plus_s'){
     this.useTiaraMinniePlusSkill();
+    // It returns on the tap that opens the present, before the board clears.
+    // The other skills already wait out their fall in here.
+    this.sleep(1200);
     // Always report "did not fire", whatever happened. The caller runs
     // `while (useSkill())`, and for a skill that takes seconds of choreography
     // an immediate second go is never right: the gauge still reads active
@@ -1946,7 +1948,7 @@ Tsum.prototype.taskPlayGameQuick = function() {
           clearBubbles++;
         }
         this.runTimes++;
-        this.sleep(Config.skillSettleDelay);
+        this.sleep(Config.scanSettleDelay);
         continue;
       }
     }
