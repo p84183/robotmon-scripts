@@ -87,6 +87,7 @@ var Config = {
   kindSeen: 12, // tsums seen of a kind before it counts as known
   kindMemory: 60, // how many tsums a kind's average look goes back
   myReach: 45, // farthest a kind's look may be from the skill button's picture and still be My Tsum
+  myReachBeyondNearest: 20, // and how much farther than the kind nearest to that picture
   maxChain:3,
   debugLogs: false
 };
@@ -508,10 +509,13 @@ function lookDistance2(a, b) {
 // the average of a whole kind, never by single tsums: a face with a lot on it
 // (sunglasses, a nose) reads differently every time it is turned, and those that
 // fell short used to be left behind in a group that never linked with the rest.
+// The reach goes from the nearest kind, or another tsum with a similar face gets in.
 function gatherMine(groups, myLook) {
   var mine = {points: [], mine: true};
-  var others = groups.filter(function(group) {
-    if (lookDistance2(group.look, myLook) > Config.myReach * Config.myReach) { return true; }
+  var distances = groups.map(function(group) { return Math.sqrt(lookDistance2(group.look, myLook)); });
+  var reach = Math.min(Config.myReach, Math.min.apply(null, distances) + Config.myReachBeyondNearest);
+  var others = groups.filter(function(group, i) {
+    if (distances[i] > reach) { return true; }
     mine.points = mine.points.concat(group.points);
     return false;
   });
