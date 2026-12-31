@@ -88,6 +88,8 @@ var Config = {
   kindMemory: 60, // how many tsums a kind's average look goes back
   myReach: 45, // farthest a kind's look may be from the skill button's picture and still be My Tsum
   myReachBeyondNearest: 20, // and how much farther than the kind nearest to that picture
+  hiddenShare: 0.3, // share of known tsums below which something (a skill) is playing over the board
+  hiddenMax: 10000, // ms after which such a board is taken for a real one after all
   maxChain:3,
   debugLogs: false
 };
@@ -557,6 +559,16 @@ function nearestKind(kinds, look, reach) {
     if (d < min) { min = d; best = kind; }
   });
   return best;
+}
+
+// A skill playing over the board leaves next to nothing on it that looks like
+// the kinds of this round. Chains found there would all be wasted, and its
+// colours must not be remembered as kinds.
+function isBoardHidden(kinds, looks) {
+  var known = kinds.filter(function(kind) { return kind.seen >= Config.kindSeen; });
+  if (known.length < 4) { return false; } // the round has only just begun
+  var familiar = looks.filter(function(look) { return nearestKind(known, look, Config.kindReach) != null; });
+  return familiar.length < looks.length * Config.hiddenShare;
 }
 
 // Sort the tsums of one scan into kinds. A round has the same few kinds from
@@ -1816,7 +1828,13 @@ Tsum.prototype.scanBoardQuick = function() {
   
   points.forEach(function(p, at) { p.at = at; });
   var looks = readLooks(srcImg, points);
-  var tcs = groupByKind(this.kinds, points, looks);
+  this.boardIsHidden = this.frameIsPlaying && isBoardHidden(this.kinds, looks);
+  if (!this.boardIsHidden) {
+    this.boardSeenAt = Date.now();
+  } else if (Date.now() - this.boardSeenAt > Config.hiddenMax) {
+    this.kinds = []; // no skill takes this long: the tsums themselves have changed
+  }
+  var tcs = this.boardIsHidden ? [] : groupByKind(this.kinds, points, looks);
   tcs.sort(function(a, b) { return b.points.length - a.points.length; });
   var middle = {x: Config.screenResize / 10, y: Config.screenResize / 10};
   var myLook = this.steadyMyLook(readLooks(frame.icon, [middle])[0]);
@@ -1888,6 +1906,7 @@ Tsum.prototype.steadyMyLook = function(look) {
 Tsum.prototype.taskPlayGameQuick = function() {
   this.myLooks = [];
   this.kinds = [];
+  this.boardSeenAt = Date.now();
   this.requestTsumMonitor();
   log(this.logs.gameStart);
   this.goGamePlayingPage();
@@ -1903,6 +1922,10 @@ Tsum.prototype.taskPlayGameQuick = function() {
     var board = this.scanBoardQuick();
     if (board == null) {
       break;
+    }
+    if (this.boardIsHidden) {
+      this.sleep(Config.scanSettleDelay);
+      continue;
     }
     // The board has just had its settling time, which is the best moment for a
     // skill; the chains found on it would be stale afterwards, so look again
