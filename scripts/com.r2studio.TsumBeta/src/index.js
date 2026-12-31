@@ -86,7 +86,7 @@ var Config = {
   sameKindReach: 30, // two kinds closer than this are one kind met twice
   kindSeen: 12, // tsums seen of a kind before it counts as known
   kindMemory: 60, // how many tsums a kind's average look goes back
-  myReach: 45, // farthest a tsum's look may be from the skill button's picture and still be My Tsum
+  myReach: 45, // farthest a kind's look may be from the skill button's picture and still be My Tsum
   maxChain:3,
   debugLogs: false
 };
@@ -504,27 +504,18 @@ function lookDistance2(a, b) {
   return d0 * d0 + d1 * d1 + d2 * d2 + d3 * d3 + d4 * d4 + d5 * d5;
 }
 
-// Pull every tsum that looks like the picture of My Tsum out of its group and
-// into one group of its own. The groups are made by colour alone and tend to
-// split one kind in several, which then never link with each other. A tsum stays
-// where it is when it looks more like the rest of its group than like My Tsum.
-function gatherMine(groups, looks, myLook) {
-  var reach2 = Config.myReach * Config.myReach;
+// Put every group that looks like the picture of My Tsum together. This goes by
+// the average of a whole kind, never by single tsums: a face with a lot on it
+// (sunglasses, a nose) reads differently every time it is turned, and those that
+// fell short used to be left behind in a group that never linked with the rest.
+function gatherMine(groups, myLook) {
   var mine = {points: [], mine: true};
-  groups.forEach(function(group) {
-    var mean = [0, 0, 0, 0, 0, 0];
-    group.points.forEach(function(p) {
-      for (var k = 0; k < 6; k++) { mean[k] += looks[p.at][k] / group.points.length; }
-    });
-    var other = group.points.length > 1 && lookDistance2(mean, myLook) > reach2;
-    group.points = group.points.filter(function(p) {
-      var d = lookDistance2(looks[p.at], myLook);
-      if (d > reach2 || (other && lookDistance2(looks[p.at], mean) < d)) { return true; }
-      mine.points.push(p);
-      return false;
-    });
+  var others = groups.filter(function(group) {
+    if (lookDistance2(group.look, myLook) > Config.myReach * Config.myReach) { return true; }
+    mine.points = mine.points.concat(group.points);
+    return false;
   });
-  return [mine].concat(groups).filter(function(g) { return g.points.length > 0; });
+  return mine.points.length > 0 ? [mine].concat(others) : others;
 }
 
 function findTsums(img) {
@@ -583,7 +574,7 @@ function groupByKind(kinds, points, looks) {
     kind.look = kind.look.map(function(v, k) { return v + (look[k] - v) / kind.seen; });
   });
   var groups = kinds.filter(function(kind) { return kind.points.length > 0; })
-    .map(function(kind) { return {points: kind.points}; });
+    .map(function(kind) { return {points: kind.points, look: kind.look}; });
 
   // Forget passers-by (a coin, a bubble, a flash) and kinds met twice.
   var kept = [];
@@ -1825,7 +1816,7 @@ Tsum.prototype.scanBoardQuick = function() {
   tcs.sort(function(a, b) { return b.points.length - a.points.length; });
   var middle = {x: Config.screenResize / 10, y: Config.screenResize / 10};
   var myLook = this.steadyMyLook(readLooks(frame.icon, [middle])[0]);
-  tcs = gatherMine(tcs, looks, myLook);
+  tcs = gatherMine(tcs, myLook);
   releaseImage(frame.icon);
   var board = [];
   for(var i in tcs) {
