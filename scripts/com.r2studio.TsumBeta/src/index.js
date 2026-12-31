@@ -1675,11 +1675,10 @@ Tsum.prototype.useSkill = function(board, seen) {
     this.popGameBubbles();
     // this.clearAllBubbles(600, 0, 1000, 300);
   } else if (this.skillType === 'block_tiara_minnie_plus_s'){
-    this.useTiaraMinniePlusSkill();
     // It returns on the tap that opens the present, before the board clears.
     // The other skills already wait out their fall in here. The caller adds
-    // scanSettleDelay to this.
-    this.sleep(900);
+    // scanSettleDelay to this. No present tapped, nothing falls: no extra wait.
+    if (this.useTiaraMinniePlusSkill()) { this.sleep(900); }
     // Always report "did not fire", whatever happened. The caller runs
     // `while (useSkill())`, and for a skill that takes seconds of choreography
     // an immediate second go is never right: the gauge still reads active
