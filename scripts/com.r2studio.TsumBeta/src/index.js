@@ -109,7 +109,7 @@ var Button = {
   gameStop: {x: 440, y: 1072},
   myTsumIcon: {x: 164, y: 1630, scale: 0.74}, // picture on the skill button, and its size against the board's tsums
   gameSkill1: {x: 160, y: 1702},
-  gameTimerLeft: {x: 93, y: 259},
+  gameTimerTop: {x: 171, y: 170},
   gameTimerRight: [{x: 225, y: 259}, {x: 207, y: 215}, {x: 207, y: 305}],
   gameSkill2: {x: 95, y: 1702},
   gameRand: {x: 985, y: 1652, color: {"a":0,"b":6,"g":180,"r":232}},
@@ -163,6 +163,7 @@ var Button = {
   skillCptLy1: {x: 670, y: 1050},
   skillCptLy2: {x: 310, y: 1050},
   skillCptLy3: {x: 540, y: 414},
+  skillCptLyShots: [{x: 416, y: 1560}, {x: 468, y: 1560}, {x: 520, y: 1560}, {x: 572, y: 1560}, {x: 624, y: 1560}],
   outReceiveNameFromBase: {y: 532},
   outReceiveNameFrom: {x: 150},
   outReceiveNameToBase: {y: 670},
@@ -1125,9 +1126,8 @@ Tsum.prototype.settle = function(ms) {
 // first two seconds of a skill. It may do so again at the end of it, but by then
 // no tap has been made since. The ring around the button says nothing: tsums
 // cleared just before the tap go on filling it. The praise for a long chain can
-// cover all three points on the right, so the left has to be dark too. In the
-// blue light of the last seconds the left read up to 343 after a skill and 358
-// under such praise (21 recorded rounds).
+// cover all three points on the right, so the top rim has to be dark too: at most
+// 330 after a skill, at least 465 otherwise (27 recorded rounds).
 Tsum.prototype.skillWentOff = function(img) {
   var that = this;
   function isDark(xy, limit) {
@@ -1135,7 +1135,7 @@ Tsum.prototype.skillWentOff = function(img) {
     return c.r + c.g + c.b < limit;
   }
   return this.skillTappedAt > this.skillFiredAt && this.frameIsPlaying && this.frameSkill !== 'active'
-    && isDark(Button.gameTimerLeft, 350)
+    && isDark(Button.gameTimerTop, 400)
     && Button.gameTimerRight.every(function(xy) { return isDark(xy, 270); });
 };
 
@@ -1577,6 +1577,24 @@ Tsum.prototype.skillIsBareTap = function() {
   return this.skillType === 'burst' || this.skillType === 'burst_bubbles';
 };
 
+// Captain Lightyear's shots can be used once all five show under the board. When
+// that is depends on which of several taps set the skill off, so look for them,
+// but wait no longer than `longest`. A screenshot takes about a third of a second.
+Tsum.prototype.waitForShots = function(longest) {
+  var that = this;
+  var until = Date.now() + longest;
+  while (until - Date.now() > 350) {
+    var img = this.screenshot();
+    var up = Button.skillCptLyShots.every(function(xy) {
+      var c = that.getColor(img, xy);
+      return c.r > 95 && c.r > c.g * 1.5 && c.r > c.b * 1.5;
+    });
+    releaseImage(img);
+    if (up) { return; }
+  }
+  this.sleep(Math.max(0, until - Date.now()));
+};
+
 // seen: the scan just before this already saw the gauge full while playing.
 // Something passing over the button in just that moment is so rare that looking
 // again, a third of a second each time, costs more than it saves.
@@ -1806,7 +1824,7 @@ Tsum.prototype.useSkill = function(board, seen, tappedAt) {
     this.useRapunzelPlusSkill();  
   } else if (this.skillType === 'block_cpt_ly_s'){
     this.tap(Button.gameRand, 100);
-    this.sleep(Math.max(0, 2100 - played));
+    this.waitForShots(2100 - played);
     this.tap(Button.skillCptLy1, 10);
     this.sleep(50);
     this.tap(Button.skillCptLy2, 10);
