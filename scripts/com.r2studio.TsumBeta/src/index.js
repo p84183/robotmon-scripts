@@ -484,7 +484,9 @@ function findGameBubbles(img) {
 
 // What a tsum looks like, as one short list of numbers: the average colour of
 // the middle of its face, then of nearly the whole face. Two averages, because
-// two kinds can share a face colour and differ only around it.
+// two kinds can share a face colour and differ only around it. The second
+// reaches the edge of the face (21, not 17): a big nose or eye then weighs less,
+// so the same tsum still reads the same when it is turned.
 function readLooks(img, points) {
   var parts = [9, 21].map(function(size) {
     var blurred = clone(img);
