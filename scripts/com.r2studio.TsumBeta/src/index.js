@@ -89,7 +89,7 @@ var Config = {
   myReach: 45, // farthest a kind's look may be from the skill button's picture and still be My Tsum
   myReachBeyondNearest: 20, // and how much farther than the kind nearest to that picture
   hiddenShare: 0.3, // share of known tsums below which something (a skill) is playing over the board
-  hiddenMax: 10000, // ms after which such a board is taken for a real one after all
+  hiddenMax: 15000, // ms after which such a board is taken for a real one after all
   maxChain:3,
   debugLogs: false
 };
