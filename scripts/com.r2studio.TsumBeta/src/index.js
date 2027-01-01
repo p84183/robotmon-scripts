@@ -77,6 +77,7 @@ var Config = {
   screenResize: 200,
   gameContinueDelay: 400,
   colors: [[255,0,0], [0,255,0], [0,0,255], [0,255,255], [255,0,255]],
+  skillTapEvery: 150, // ms between two taps on a skill button that may have filled
   scanSettleDelay: 650, // ms for the tsums to fall into place before the next scan
   fanInterval: 8000, // ms between two uses of the fan
   skillRearmDelay: 4000, // ms after which a gauge still reading full counts as a new one
@@ -108,6 +109,9 @@ var Button = {
   gameStop: {x: 440, y: 1072},
   myTsumIcon: {x: 164, y: 1630, scale: 0.74}, // picture on the skill button, and its size against the board's tsums
   gameSkill1: {x: 160, y: 1702},
+  gameSkill1Start: {x: 191, y: 1565}, // where the ring around it starts to fill
+  gameTimerLeft: {x: 93, y: 259},
+  gameTimerRight: {x: 225, y: 259},
   gameSkill2: {x: 95, y: 1702},
   gameRand: {x: 985, y: 1652, color: {"a":0,"b":6,"g":180,"r":232}},
   gamePause: {x: 983, y: 322, color: {"a":0,"b":9,"g":188,"r":239}},
@@ -788,6 +792,7 @@ function Tsum(isJP, detect, logs) {
   this.skillAutoTap = false;
   this.skillArmed = true;
   this.skillFiredAt = 0;
+  this.skillTappedAt = 0;
   this.skillAutoTapInterval = 500;
   this._lastSkillAutoTap = 0;
   this.unlockLevelHoursWait = 0;
@@ -1092,6 +1097,46 @@ Tsum.prototype.maybeAutoTapSkill = function(board) {
   // the chains. The play loop fires those from the scan's own capture instead.
 };
 
+// Skills that do nothing but play their animation for about the first two
+// seconds. There is time to notice afterwards that a tap has set one off, so the
+// button can be tapped without knowing whether it is full: it does nothing until
+// then. Only skills listed here are tapped like that.
+var SkillsWithLeadIn = ['block_cpt_ly_s', 'block_marie_s', 'block_missbunny_s', 'block_rabbit_s',
+  'block_moana_s', 'block_woody2_s', 'block_cabbage_mickey_s'];
+
+Tsum.prototype.tapSkillUnseen = function() {
+  if (!this.skillAutoTap || this.noSkillLastFeverSec > 0 || SkillsWithLeadIn.indexOf(this.skillType) < 0
+    || !this.frameIsPlaying || this.frameSkill === 'active') { return; }
+  this.tap(Button.gameSkill1, 10);
+  this.skillTappedAt = Date.now();
+};
+
+// Wait for the tsums to settle, tapping the skill button meanwhile.
+Tsum.prototype.settle = function(ms) {
+  var until = Date.now() + ms;
+  for (var left = ms; left > 0; left = until - Date.now()) {
+    this.tapSkillUnseen();
+    this.sleep(Math.max(0, Math.min(Config.skillTapEvery, until - Date.now())));
+  }
+};
+
+// Did one of those taps set the skill off? The game darkens the timer for the
+// first two seconds of a skill. It also does so at the end of some skills, but by
+// then the ring around the button has usually begun to fill, and no tap has been
+// made since. In 161 skills of 15 recorded rounds the left and right edge of the
+// timer and the start of the ring added up to at most 324, 235 and 405 right
+// after the tap; the rest of the time one of the three was over its limit here.
+Tsum.prototype.skillWentOff = function(img) {
+  var that = this;
+  function light(xy) {
+    var c = that.getColor(img, xy);
+    return c.r + c.g + c.b;
+  }
+  return this.skillTappedAt > this.skillFiredAt && this.frameIsPlaying && this.frameSkill !== 'active'
+    && light(Button.gameTimerLeft) < 370 && light(Button.gameTimerRight) < 270
+    && light(Button.gameSkill1Start) < 430;
+};
+
 Tsum.prototype.link = function(paths, board) {
   var isBubble = false;
   for (var i in paths) {
@@ -1105,6 +1150,7 @@ Tsum.prototype.link = function(paths, board) {
     // Linking a full batch of chains can take several seconds; check between
     // chains so a gauge that fills mid-batch fires right away.
     this.maybeAutoTapSkill(board);
+    this.tapSkillUnseen();
   }
   // Bubbles last: one takes the tsums around it along, and the chains of this
   // scan that ran through them would be lost.
@@ -1532,7 +1578,8 @@ Tsum.prototype.skillIsBareTap = function() {
 // seen: the scan just before this already saw the gauge full while playing.
 // Something passing over the button in just that moment is so rare that looking
 // again, a third of a second each time, costs more than it saves.
-Tsum.prototype.useSkill = function(board, seen) {
+// tappedAt: the skill has gone off already, by a tap no later than this.
+Tsum.prototype.useSkill = function(board, seen, tappedAt) {
   function isSkillActive(that, img, skillButton) {
     // Don't know the reason why these are checked instead the "active skill" colors, but hopefully for a good reason
     var skillNotActiveColors = [
@@ -1612,6 +1659,8 @@ Tsum.prototype.useSkill = function(board, seen) {
   log(this.logs.useSkill);
   this.skillArmed = false;
   this.skillFiredAt = Date.now();
+  // How much of its animation has played by now, not counting the tap below.
+  var played = tappedAt ? Math.max(0, this.skillFiredAt - tappedAt - 80) : 0;
   if (this.skillType === 'block_lukej_s') {
     this.tap(Button.skillLuke1, 30);
     this.tap(Button.skillLuke2, 30);
@@ -1620,8 +1669,10 @@ Tsum.prototype.useSkill = function(board, seen) {
   } else if (this.skillType === 'block_lightning_mcqueen_plus_s') {
     this.sleep(200);  // let tsums settle
   }
-  this.tap(Button.gameSkill1);
-  this.sleep(30);
+  if (!tappedAt) {
+    this.tap(Button.gameSkill1);
+    this.sleep(30);
+  }
   if (skillActive2) {
     this.tap(Button.gameSkill2);
     this.sleep(30);
@@ -1659,9 +1710,9 @@ Tsum.prototype.useSkill = function(board, seen) {
       }
     }
   } else if (this.skillType === 'block_marie_s' || this.skillType === 'block_missbunny_s' || this.skillType === 'block_rabbit_s') {
-    this.clearAllBubbles(2000, 50);
+    this.clearAllBubbles(2000 - played, 50);
   } else if(this.skillType === 'block_moana_s') {
-    this.clearAllBubbles(2500, 50);
+    this.clearAllBubbles(2500 - played, 50);
   } else if(this.skillType === 'block_mickeyh2015_s') {
     this.clearAllBubbles(1500, 50);
   } else if(this.skillType === 'block_snowwhite_s') {
@@ -1671,7 +1722,7 @@ Tsum.prototype.useSkill = function(board, seen) {
     this.sleep(1500);
     this.useCinderellaSkill(board);
   } else if(this.skillType === 'block_woody2_s'){
-    this.sleep(1800);
+    this.sleep(Math.max(0, 1800 - played));
     this.tapDown({x: 540, y: 960}, 20);
     this.moveTo({x: 980, y: 960}, 20);
     this.sleep(50);
@@ -1684,7 +1735,7 @@ Tsum.prototype.useSkill = function(board, seen) {
     this.tapUp({x: 980, y: 960}, 20);
   } else if (this.skillType === 'block_cabbage_mickey_s') {
     // wait for all cabbages being placed
-    this.sleep(3300);
+    this.sleep(Math.max(0, 3300 - played));
     // find mickey in cabbage
     var colorMickeyFace = {r: 245, g: 225, b: 210};
     var startTime = Date.now();
@@ -1753,7 +1804,7 @@ Tsum.prototype.useSkill = function(board, seen) {
     this.useRapunzelPlusSkill();  
   } else if (this.skillType === 'block_cpt_ly_s'){
     this.tap(Button.gameRand, 100);
-    this.sleep(2100);
+    this.sleep(Math.max(0, 2100 - played));
     this.tap(Button.skillCptLy1, 10);
     this.sleep(50);
     this.tap(Button.skillCptLy2, 10);
@@ -1898,7 +1949,14 @@ Tsum.prototype.scanBoardQuick = function() {
   if (this.frameSkill !== 'active') {
     this.skillArmed = true;
   }
+  this.skillIsOff = this.skillWentOff(frame.status);
   releaseImage(frame.status);
+  if (this.skillIsOff) {
+    // The board is dark under the animation; nothing on it is worth reading.
+    releaseImage(frame.board);
+    releaseImage(frame.icon);
+    return [];
+  }
 
   if (this.isPause) {
     this.tap(Button.gamePause);
@@ -1994,6 +2052,7 @@ Tsum.prototype.steadyMyLook = function(look) {
 
 Tsum.prototype.taskPlayGameQuick = function() {
   this.myLooks = [];
+  this.skillTappedAt = 0;
   this.kinds = [];
   this.boardSeenAt = Date.now();
   this.requestTsumMonitor();
@@ -2012,16 +2071,16 @@ Tsum.prototype.taskPlayGameQuick = function() {
     if (board == null) {
       break;
     }
-    if (this.boardIsHidden) {
+    if (this.boardIsHidden && !this.skillIsOff) {
       this.sleep(Config.scanSettleDelay);
       continue;
     }
     // The board has just had its settling time, which is the best moment for a
     // skill; the chains found on it would be stale afterwards, so look again
     // instead of linking them.
-    if (!this.skillIsBareTap() && this.skillType !== 'no_skill' && this.skillIsReady()) {
+    if (this.skillIsOff || (!this.skillIsBareTap() && this.skillType !== 'no_skill' && this.skillIsReady())) {
       var firedBefore = this.skillFiredAt;
-      this.useSkill(board, true);
+      this.useSkill(board, true, this.skillIsOff && this.skillTappedAt);
       if (this.skillFiredAt !== firedBefore) {
         if (this.skillType !== 'block_cpt_ly_s') {
           clearBubbles++;
@@ -2042,6 +2101,7 @@ Tsum.prototype.taskPlayGameQuick = function() {
     //var isBubble = this.link(paths);
     // Catch a gauge that filled during the scan/calculation above before linking.
     this.maybeAutoTapSkill(board);
+    this.tapSkillUnseen();
     // While the page is anything else (a skill animation, the end of the round)
     // the double check below decides what to do; do not swipe on it.
     var isBubble = this.frameIsPlaying && this.link(paths, board);
@@ -2099,7 +2159,7 @@ Tsum.prototype.taskPlayGameQuick = function() {
     var settling = Date.now();
     var halves = splitFullestKind(this.kinds);
     debug('split check', Date.now() - settling, 'ms,', halves ? 'split ' + halves[0].recent.length + '+' + halves[1].recent.length : 'no split');
-    this.sleep(Math.max(0, Config.scanSettleDelay - (Date.now() - settling)));
+    this.settle(Config.scanSettleDelay - (Date.now() - settling));
 
     // double check
     var page = this.frameIsPlaying ? 'GamePlaying' : this.findPage(1, 2500);
