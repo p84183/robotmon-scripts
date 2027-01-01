@@ -486,7 +486,7 @@ function findGameBubbles(img) {
 // the middle of its face, then of nearly the whole face. Two averages, because
 // two kinds can share a face colour and differ only around it.
 function readLooks(img, points) {
-  var parts = [9, 17].map(function(size) {
+  var parts = [9, 21].map(function(size) {
     var blurred = clone(img);
     smooth(blurred, 1, size);
     return blurred;
@@ -537,12 +537,12 @@ function findTsums(img) {
   var tmpImg = clone(img);
   var grayImg = bgrToGray(tmpImg);
   releaseImage(tmpImg);
-  smooth(grayImg, 1, 7);
+  smooth(grayImg, 2, 7); // Gaussian: a plain average moves the centre of tsums that are not round
 
   var dp = 1;                             // Lower dp (1 or 2) gives better resolution accuracy at larger sizes
   var minDist = Math.round(20.3 * scale);    // Min distance between circle centers
   var param1 = 20;                        // Canny high threshold (remains unchanged)
-  var param2 = Math.round(8.88 * scale);     // Accumulator threshold (scales with circle perimeter size)
+  var param2 = Math.round(11 * scale);       // Accumulator threshold: fainter circles push out the real centre next to them
   var minRadius = Math.round(8 * scale);  // Scaled minimum circle radius
   var maxRadius = Math.round(14 * scale); // Scaled maximum circle radius
 
