@@ -598,6 +598,8 @@ function groupByKind(kinds, points, looks) {
   var groups = kinds.filter(function(kind) { return kind.points.length > 0; })
     .map(function(kind) { return {points: kind.points, look: kind.look}; });
 
+  kinds.forEach(function(kind) { kind.recent = kind.recent.slice(-Config.splitMemory); });
+
   // Forget passers-by (a coin, a bubble, a flash) and kinds met twice.
   var kept = [];
   kinds.sort(function(a, b) { return b.seen - a.seen; }).forEach(function(kind) {
@@ -663,12 +665,13 @@ function twoKindsIn(looks) {
 // and then stay one for the whole round. Their looks still gather around two
 // averages, which shows once there are enough of them. Only the kind with the
 // most tsums on the board is judged, as two in one usually are: all of them
-// every time would take the phone too long.
+// every time would take the phone too long. Returns the two, or null.
 function splitFullestKind(kinds) {
-  if (kinds.length === 0) { return; }
+  if (kinds.length === 0) { return null; }
   var kind = kinds.reduce(function(a, b) { return b.points.length > a.points.length ? b : a; });
-  var halves = kind.recent.length < Config.splitFrom ? null : twoKindsIn(kind.recent.slice(-Config.splitMemory));
+  var halves = kind.recent.length < Config.splitFrom ? null : twoKindsIn(kind.recent);
   if (halves != null) { kinds.splice(kinds.indexOf(kind), 1, halves[0], halves[1]); }
+  return halves;
 }
 
 // A letterbox row is black across the whole width. Probing a single column is
@@ -2077,7 +2080,8 @@ Tsum.prototype.taskPlayGameQuick = function() {
 
     // Done while the tsums settle, so that it costs no time.
     var settling = Date.now();
-    splitFullestKind(this.kinds);
+    var halves = splitFullestKind(this.kinds);
+    debug('split check', Date.now() - settling, 'ms,', halves ? 'split ' + halves[0].recent.length + '+' + halves[1].recent.length : 'no split');
     this.sleep(Math.max(0, Config.scanSettleDelay - (Date.now() - settling)));
 
     // double check
