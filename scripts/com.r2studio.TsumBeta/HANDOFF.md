@@ -146,7 +146,7 @@
 
 ## 7. 操作須知
 
-- **30 分鐘限制**：Robotmon 顯示「30 Minute Mode」，服務啟動約 30 分鐘後會自己關（12/30 兩次都吻合），要再按一次火箭鈕。開新局前先算剩餘時間，免得斷在中途。另有一次只跑約 4 分鐘就關，原因不明。
+- **服務會自己關**：按火箭啟動的服務約 30 分鐘後會關（12/30 兩次都吻合），畫面顯示「30 Minute Mode」。從電腦啟動的沒有遇到，做法見第 8 節。
 - **不要強制停止 Robotmon**（`am force-stop`）。之後發現「協助工具」權限是關的，腳本就不能點畫面，要手機主人重新開。
 - **技能類型要跟著 Tsum 改**：麥斯是 `burst`，米妮+ 是 `block_tiara_minnie_plus_s`。目前存的設定是米妮+。
 - **腳本偶爾只載入一半**，紀錄會出現 `'h' is not defined` 或 `'init' is not a function`。重新點一次腳本，看到紀錄印出 `User Plan` 才算載入成功。
@@ -157,7 +157,54 @@
 - **測試界線**：動手機前先告知主人，主人要用就停。只用現有和自然回復的愛心，不用紅寶石、不購買、不抽盒，一批淨虧約 2 萬金幣就停。
 - **紅寶石風險**：`BACKLOG.md` 記載，有些裝置在「Magic Time」出現時會花掉紅寶石，發生在沒開「Special screen ratio」的實機上。長時間掛機前請確認這項設定有開。
 
-## 8. 備份
+## 8. 從電腦啟動 Robotmon 服務
+
+官方做法，出處是 [r2-studio/robotmon-desktop](https://github.com/r2-studio/robotmon-desktop) 的 `simple-manager/manager/adb_client.go`（`GetRobotmonStartCommand`、`StopService`）。手機要開 USB 偵錯並接上電腦。
+
+**啟動**（64 位元手機，在 `adb shell` 裡執行）
+
+1. 先在 Robotmon 按火箭按鈕，停掉手機自己的服務。兩種服務都用 8081 連接埠，不能同時開。
+2. 執行：
+
+```sh
+A=$(pm path com.r2studio.robotmon | head -1 | cut -d: -f2)
+D=$(dirname $A)
+nohup sh -c "LD_LIBRARY_PATH=/system/lib64:/system/lib:$D/lib:$D/lib/arm64:$D/lib/x86_64:$D/lib/x64 CLASSPATH=$A app_process64 /system/bin com.r2studio.robotmon.Main" > /data/local/tmp/rm_svc.log 2>&1 &
+```
+
+3. 打開 Robotmon，看到「Service 已啟動」，再點腳本載入。
+
+- 指令跟官方組的相同，只有輸出改寫到紀錄檔，並拿掉沒用到的 `$@`。實測用的那次有帶 `$@`，內容是空的。
+- 只下一次。`Main` 會再開 `Main2`，`Main2` 停了它會重開；重複啟動會有兩個 `Main` 搶 8081。
+
+**確認服務還在**
+
+```sh
+ps -A -o USER,PID,PPID,ETIME,ARGS | grep robotmon.Main | grep -v grep
+ss -ltnpe | grep 8081
+```
+
+| | 從電腦啟動 | 按火箭啟動 |
+|---|---|---|
+| 8081 的 uid | 2000（shell） | app 自己的 uid（10000 以上） |
+| 行程 | 獨立的 `app_process64`：`Main` 和 `Main2` | 在 app 裡面（`RocketService`），沒有 `app_process64` |
+
+畫面上有沒有「30 Minute Mode」不能拿來判斷是哪一種。
+
+**停止**：只停 `Main` 和 `Main2`，先停 `Main`，不然它會把 `Main2` 重開。
+
+```sh
+kill <Main 的 PID>
+kill <Main2 的 PID>
+```
+
+官方工具的停法是把所有名字含 `app_process` 的行程都停掉，正在用的 scrcpy 也會一起被關，所以不要直接用它停。
+
+**什麼時候要重新啟動**：手機重開機後，或按了火箭之後（手機自己的服務會取代它）。
+
+**實測**（2027-01-01，Android 12，Robotmon 6.0.8）：16:58 啟動，到 18:21 共 82 分鐘還在，中間有連續自動玩。更久還沒測。
+
+## 9. 備份
 
 - 12/30 的每局紀錄、截圖、測試工具，以及手機原本的穩定版腳本，都在測試用 Mac 的 `~/git/tsum-test-2026-12-30`，沒有上傳：
   - `original/`：原本的 `index.js`、`index.html`，可直接裝回。
