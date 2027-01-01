@@ -86,6 +86,11 @@ var Config = {
   sameKindReach: 30, // two kinds closer than this are one kind met twice
   kindSeen: 12, // tsums seen of a kind before it counts as known
   kindMemory: 60, // how many tsums a kind's average look goes back
+  splitMemory: 120, // how many of a kind's latest looks tell whether it is really two kinds
+  splitFrom: 60, // and how many it needs before that is judged
+  splitGap: 33, // two halves of a kind are two kinds when their averages are this far apart,
+  splitShare: 0.25, // the smaller half has at least this share of the looks,
+  splitClear: 1.9, // and the gap is this many times what the halves spread towards each other
   myReach: 45, // farthest a kind's look may be from the skill button's picture and still be My Tsum
   myReachBeyondNearest: 20, // and how much farther than the kind nearest to that picture
   hiddenShare: 0.3, // share of known tsums below which something (a skill) is playing over the board
@@ -582,10 +587,11 @@ function groupByKind(kinds, points, looks) {
     var look = looks[p.at];
     var kind = nearestKind(known, look, Config.kindReach) || nearestKind(kinds, look, Config.newKindReach);
     if (kind == null) {
-      kind = {look: look, seen: 0, points: []};
+      kind = {look: look, seen: 0, points: [], recent: []};
       kinds.push(kind);
     }
     kind.points.push(p);
+    kind.recent.push(look);
     kind.seen = Math.min(kind.seen + 1, Config.kindMemory);
     kind.look = kind.look.map(function(v, k) { return v + (look[k] - v) / kind.seen; });
   });
@@ -600,6 +606,69 @@ function groupByKind(kinds, points, looks) {
   });
   kinds.splice.apply(kinds, [0, kinds.length].concat(kept));
   return groups;
+}
+
+function averageLook(looks) {
+  var s0 = 0, s1 = 0, s2 = 0, s3 = 0, s4 = 0, s5 = 0;
+  looks.forEach(function(look) {
+    s0 += look[0]; s1 += look[1]; s2 += look[2];
+    s3 += look[3]; s4 += look[4]; s5 += look[5];
+  });
+  return [s0, s1, s2, s3, s4, s5].map(function(sum) { return sum / looks.length; });
+}
+
+function farthestLook(looks, from) {
+  var far = looks[0], max = -1;
+  looks.forEach(function(look) {
+    var d = lookDistance2(look, from);
+    if (d > max) { max = d; far = look; }
+  });
+  return far;
+}
+
+// How far these looks spread around their average, along one direction only.
+function spreadAlong(looks, average, direction) {
+  var total = looks.reduce(function(sum, look) {
+    var along = look.reduce(function(s, v, k) { return s + (v - average[k]) * direction[k]; }, 0);
+    return sum + along * along;
+  }, 0);
+  return Math.sqrt(total / looks.length);
+}
+
+// The two kinds these looks fall into, or null when they are one kind.
+function twoKindsIn(looks) {
+  var a = farthestLook(looks, averageLook(looks)), b = farthestLook(looks, a);
+  var nearA, nearB;
+  for (var i = 0; i < 3; i++) {
+    nearA = [];
+    nearB = [];
+    looks.forEach(function(look) {
+      (lookDistance2(look, a) < lookDistance2(look, b) ? nearA : nearB).push(look);
+    });
+    if (Math.min(nearA.length, nearB.length) < looks.length * Config.splitShare) { return null; }
+    a = averageLook(nearA);
+    b = averageLook(nearB);
+  }
+  var gap = Math.sqrt(lookDistance2(a, b));
+  if (gap < Config.splitGap) { return null; }
+  var direction = a.map(function(v, k) { return (b[k] - v) / gap; });
+  var spread = spreadAlong(nearA, a, direction) + spreadAlong(nearB, b, direction);
+  if (gap < spread * Config.splitClear) { return null; }
+  return [[a, nearA], [b, nearB]].map(function(half) {
+    return {look: half[0], seen: Math.min(half[1].length, Config.kindMemory), points: [], recent: half[1]};
+  });
+}
+
+// Two kinds close to each other can be taken for one before either is known,
+// and then stay one for the whole round. Their looks still gather around two
+// averages, which shows once there are enough of them. Only the kind with the
+// most tsums on the board is judged, as two in one usually are: all of them
+// every time would take the phone too long.
+function splitFullestKind(kinds) {
+  if (kinds.length === 0) { return; }
+  var kind = kinds.reduce(function(a, b) { return b.points.length > a.points.length ? b : a; });
+  var halves = kind.recent.length < Config.splitFrom ? null : twoKindsIn(kind.recent.slice(-Config.splitMemory));
+  if (halves != null) { kinds.splice(kinds.indexOf(kind), 1, halves[0], halves[1]); }
 }
 
 // A letterbox row is black across the whole width. Probing a single column is
@@ -2006,7 +2075,10 @@ Tsum.prototype.taskPlayGameQuick = function() {
       clearBubbles++;
     }
 
-    this.sleep(Config.scanSettleDelay);
+    // Done while the tsums settle, so that it costs no time.
+    var settling = Date.now();
+    splitFullestKind(this.kinds);
+    this.sleep(Math.max(0, Config.scanSettleDelay - (Date.now() - settling)));
 
     // double check
     var page = this.frameIsPlaying ? 'GamePlaying' : this.findPage(1, 2500);
