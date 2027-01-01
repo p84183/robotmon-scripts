@@ -223,6 +223,7 @@ var Logs = {
   confirmingGameOver: 'Screen not recognized, confirming game over (skill animation?)',
   detectScreen: 'Detecting screen (top and bosttom)',
   calculateScreenSize: 'Calculating screen size',
+  measureAgain: 'Game area not found, measuring again in 1 second',
   offset: 'Offset (X, Y, H, W)',
   startTsumTsumApp: 'Start TsumTsum app',
   currentPage: 'Pg:',
@@ -284,6 +285,7 @@ var LogsTW = {
   confirmingGameOver: '畫面未辨識，確認遊戲結束 (技能動畫?)',
   detectScreen: '偵測畫面 (頂部與底部)',
   calculateScreenSize: '計算螢幕大小',
+  measureAgain: '量不到遊戲畫面，1 秒後再量',
   offset: '位移 (X, Y, H, W)',
   startTsumTsumApp: '啟動 TsumTsum 應用程式',
   currentPage: '目前頁面',
@@ -689,16 +691,20 @@ function isBlackRow(img, width, y) {
   return true;
 }
 
-// Returns the game's Y offset, or defaultOffsetY when the detected bars do not
-// enclose a plausible (roughly 16:9) game area.
-function detectOffsetYInGame(defaultOffsetY) {
+// Returns the game's Y offset, or null when the detected bars do not enclose a
+// plausible (roughly 16:9) game area.
+function detectOffsetYInGame() {
   var img = getScreenshot();
   var size = getImageSize(img);
   console.log('deviceW', size.width, 'deviceH', size.height);
-  var centerY = Math.floor(size.height / 2);
+  // The bars can only be outside the smallest plausible game area. Rows further in
+  // are not looked at: a popup darkens the game enough for some to pass as black.
+  var expectedHeight = size.width * 16 / 9;
+  var tolerance = expectedHeight * 0.03;
+  var smallest = Math.ceil(expectedHeight - tolerance);
 
   var topBlackY = -1;
-  for (var y = centerY; y >= 0; y--) {
+  for (var y = size.height - smallest; y >= 0; y--) {
     if (isBlackRow(img, size.width, y)) {
       topBlackY = y;
       break;
@@ -707,7 +713,7 @@ function detectOffsetYInGame(defaultOffsetY) {
   console.log('topBlackY', topBlackY);
 
   var bottomBlackY = size.height;
-  for (y = centerY; y < size.height; y++) {
+  for (y = smallest; y < size.height; y++) {
     if (isBlackRow(img, size.width, y)) {
       bottomBlackY = y;
       break;
@@ -718,10 +724,8 @@ function detectOffsetYInGame(defaultOffsetY) {
 
   var gameHeight = bottomBlackY - topBlackY - 1;
   console.log('screenHeight', gameHeight);
-  var expectedHeight = size.width * 16 / 9;
-  if (Math.abs(gameHeight - expectedHeight) > expectedHeight * 0.03) {
-    console.log('detected game area is implausible, using default offset', defaultOffsetY);
-    return defaultOffsetY;
+  if (Math.abs(gameHeight - expectedHeight) > tolerance) {
+    return null;
   }
   return -(topBlackY + 1);
 }
@@ -840,7 +844,19 @@ Tsum.prototype.init = function(detect) {
     this.gameWidth = this.screenWidth;
     this.gameHeight = this.gameWidth * 1.5;
     this.gameOffsetX = 0;
-    this.gameOffsetY = detectOffsetYInGame(this.gameOffsetY);
+    // Nothing can be measured while the game fades to black, so try again for a
+    // while: an offset even 2 pixels out is enough to miss that a round has begun.
+    var offsetY = detectOffsetYInGame();
+    for (var i = 0; i < 10 && offsetY === null; i++) {
+      log(this.logs.measureAgain);
+      this.sleep(1000);
+      offsetY = detectOffsetYInGame();
+    }
+    if (offsetY === null) {
+      console.log('detected game area is implausible, using default offset', this.gameOffsetY);
+    } else {
+      this.gameOffsetY = offsetY;
+    }
   }
 
   this.captureGameRatio = this.gameWidth / 1080;
