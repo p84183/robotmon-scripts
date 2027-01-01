@@ -1529,8 +1529,9 @@ Tsum.prototype.skillIsBareTap = function() {
   return this.skillType === 'burst' || this.skillType === 'burst_bubbles';
 };
 
-// seen: the scan just before this already saw the gauge full, so one more look
-// is enough to rule out a passing effect.
+// seen: the scan just before this already saw the gauge full while playing.
+// Something passing over the button in just that moment is so rare that looking
+// again, a third of a second each time, costs more than it saves.
 Tsum.prototype.useSkill = function(board, seen) {
   function isSkillActive(that, img, skillButton) {
     // Don't know the reason why these are checked instead the "active skill" colors, but hopefully for a good reason
@@ -1563,15 +1564,12 @@ Tsum.prototype.useSkill = function(board, seen) {
     }
   }
 
-  for (var i = seen ? 1 : 0; i < 2; i++) {
+  var skillActive2 = this.frameSkill2;
+  for (var i = 0; i < 2 && !seen; i++) {
     var img = this.screenshot();
-    var playing = !seen || this.imageMatchesPage(img, 'GamePlaying');
     var skillActive1 = isSkillActive(this, img, Button.gameSkill1);
-    var skillActive2 = this.skillType === 'block_pair_tsum' && isSkillActive(this, img, Button.gameSkill2);
+    skillActive2 = this.skillType === 'block_pair_tsum' && isSkillActive(this, img, Button.gameSkill2);
     releaseImage(img);
-    if (!playing) {
-      return false;
-    }
     if (skillActive1 || skillActive2) {
       if (i === 0) {
         this.sleep(200);
@@ -1892,8 +1890,9 @@ Tsum.prototype.scanBoardQuick = function() {
   var srcImg = frame.board;
   this.frameIsPlaying = this.imageMatchesPage(frame.status, 'GamePlaying');
   this.frameSkill = this.checkSkillReadiness(frame.status, Button.gameSkill1);
-  if (this.skillType === 'block_pair_tsum'
-      && this.checkSkillReadiness(frame.status, Button.gameSkill2) === 'active') {
+  this.frameSkill2 = this.skillType === 'block_pair_tsum'
+    && this.checkSkillReadiness(frame.status, Button.gameSkill2) === 'active';
+  if (this.frameSkill2) {
     this.frameSkill = 'active';
   }
   if (this.frameSkill !== 'active') {
