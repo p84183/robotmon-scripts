@@ -1965,3 +1965,15 @@ diff（+74/-2 行），語法檢查過，也把 `twoKindsIn` 抽出來自己跑�
   不能說修法有效。不會為了看到觸發去放寬門檻。
 - 測試包只打開拆分這一行紀錄，不開整個 `debugLogs`，
   免得其他紀錄每條 10 毫秒拖慢節奏。
+### 2027-01-01，アン re-review（Muse）
+
+看完 000adf1 的 diff，must-fix 0、should-fix 0、minor 0。
+
+- 耗時 log 走 debug()，計時不含 log 本身，但 sleep 用
+  同一個起點扣，總等待不變，對。
+- recent 每輪分組完剪一次，splitFullestKind 直接用剪過的，
+  行為跟之前 slice(-splitMemory) 相同，對。
+- 上機判準寫得好，特別是「沒觸發只能說沒害處、不能說
+  有效」和同局紀錄比新舊，不拿運氣充數。
+
+等使用者決定上機。
