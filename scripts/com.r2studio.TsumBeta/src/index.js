@@ -109,9 +109,8 @@ var Button = {
   gameStop: {x: 440, y: 1072},
   myTsumIcon: {x: 164, y: 1630, scale: 0.74}, // picture on the skill button, and its size against the board's tsums
   gameSkill1: {x: 160, y: 1702},
-  gameSkill1Start: {x: 191, y: 1565}, // where the ring around it starts to fill
   gameTimerLeft: {x: 93, y: 259},
-  gameTimerRight: {x: 225, y: 259},
+  gameTimerRight: [{x: 225, y: 259}, {x: 207, y: 215}, {x: 207, y: 305}],
   gameSkill2: {x: 95, y: 1702},
   gameRand: {x: 985, y: 1652, color: {"a":0,"b":6,"g":180,"r":232}},
   gamePause: {x: 983, y: 322, color: {"a":0,"b":9,"g":188,"r":239}},
@@ -1121,20 +1120,19 @@ Tsum.prototype.settle = function(ms) {
 };
 
 // Did one of those taps set the skill off? The game darkens the timer for the
-// first two seconds of a skill. It also does so at the end of some skills, but by
-// then the ring around the button has usually begun to fill, and no tap has been
-// made since. In 161 skills of 15 recorded rounds the left and right edge of the
-// timer and the start of the ring added up to at most 324, 235 and 405 right
-// after the tap; the rest of the time one of the three was over its limit here.
+// first two seconds of a skill. It may do so again at the end of it, but by then
+// no tap has been made since. The ring around the button says nothing: tsums
+// cleared just before the tap go on filling it. Three points on the right, as
+// the praise for a long chain can cover one or two of them.
 Tsum.prototype.skillWentOff = function(img) {
   var that = this;
-  function light(xy) {
+  function isDark(xy, limit) {
     var c = that.getColor(img, xy);
-    return c.r + c.g + c.b;
+    return c.r + c.g + c.b < limit;
   }
   return this.skillTappedAt > this.skillFiredAt && this.frameIsPlaying && this.frameSkill !== 'active'
-    && light(Button.gameTimerLeft) < 370 && light(Button.gameTimerRight) < 270
-    && light(Button.gameSkill1Start) < 430;
+    && isDark(Button.gameTimerLeft, 340)
+    && Button.gameTimerRight.every(function(xy) { return isDark(xy, 270); });
 };
 
 Tsum.prototype.link = function(paths, board) {
