@@ -1980,6 +1980,20 @@ Tsum.prototype.confirmGameOver = function() {
   return true;
 }
 
+// TEST ONLY: after a scan that dragged many tsums, wait longer half of the time,
+// so that both waits can be compared within the same rounds. Drawn in pairs of
+// one each in random order, apart for big and very big scans, so that both
+// halves follow scans of about the same size.
+Tsum.prototype.drawExtraSettle = function(dragged) {
+  if (dragged < 8) { return 0; }
+  var size = dragged < 12 ? 'big' : 'huge';
+  var draws = this.settleDraws[size];
+  if (draws.length === 0) {
+    draws.push.apply(draws, Math.random() < 0.5 ? [0, 250] : [250, 0]);
+  }
+  return draws.pop();
+};
+
 // The picture on the skill button flashes now and then, and one odd reading
 // would hide every My Tsum of that scan. It is the same picture all round long,
 // so go by the middle value of the last few readings.
@@ -1996,6 +2010,7 @@ Tsum.prototype.steadyMyLook = function(look) {
 Tsum.prototype.taskPlayGameQuick = function() {
   this.myLooks = [];
   this.kinds = [];
+  this.settleDraws = {big: [], huge: []};
   this.boardSeenAt = Date.now();
   this.requestTsumMonitor();
   log(this.logs.gameStart);
@@ -2100,7 +2115,10 @@ Tsum.prototype.taskPlayGameQuick = function() {
     var settling = Date.now();
     var halves = splitFullestKind(this.kinds);
     debug('split check', Date.now() - settling, 'ms,', halves ? 'split ' + halves[0].recent.length + '+' + halves[1].recent.length : 'no split');
-    this.sleep(Math.max(0, Config.scanSettleDelay - (Date.now() - settling)));
+    var dragged = this.frameIsPlaying ? paths.reduce(function(sum, path) { return sum + path.length; }, 0) : 0;
+    var extra = this.drawExtraSettle(dragged);
+    log('[Settle] dragged', dragged, 'extra', extra);
+    this.sleep(Math.max(0, Config.scanSettleDelay + extra - (Date.now() - settling)));
 
     // double check
     var page = this.frameIsPlaying ? 'GamePlaying' : this.findPage(1, 2500);
