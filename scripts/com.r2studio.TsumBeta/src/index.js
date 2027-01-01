@@ -1579,11 +1579,11 @@ Tsum.prototype.skillIsBareTap = function() {
 
 // Captain Lightyear's shots can be used once all five show under the board. When
 // that is depends on which of several taps set the skill off, so look for them,
-// but wait no longer than `longest`. A screenshot takes about a third of a second.
+// but wait no longer than `longest`. Small screenshots come some 20 times a second.
 Tsum.prototype.waitForShots = function(longest) {
   var that = this;
   var until = Date.now() + longest;
-  while (until - Date.now() > 350) {
+  while (Date.now() < until) {
     var img = this.screenshot();
     var up = Button.skillCptLyShots.every(function(xy) {
       var c = that.getColor(img, xy);
@@ -1592,7 +1592,6 @@ Tsum.prototype.waitForShots = function(longest) {
     releaseImage(img);
     if (up) { return; }
   }
-  this.sleep(Math.max(0, until - Date.now()));
 };
 
 // seen: the scan just before this already saw the gauge full while playing.
