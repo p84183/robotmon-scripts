@@ -1099,9 +1099,11 @@ Tsum.prototype.maybeAutoTapSkill = function(board) {
 // Skills that do nothing but play their animation for about the first two
 // seconds. There is time to notice afterwards that a tap has set one off, so the
 // button can be tapped without knowing whether it is full: it does nothing until
-// then. Only skills listed here are tapped like that.
-var SkillsWithLeadIn = ['block_cpt_ly_s', 'block_marie_s', 'block_missbunny_s', 'block_rabbit_s',
-  'block_moana_s', 'block_woody2_s', 'block_cabbage_mickey_s'];
+// then. Only skills listed here are tapped like that. These start the same way but
+// have not been tried on a phone; to add one, take what has played off its wait:
+// block_marie_s, block_missbunny_s, block_rabbit_s, block_moana_s, block_woody2_s,
+// block_cabbage_mickey_s.
+var SkillsWithLeadIn = ['block_cpt_ly_s'];
 
 Tsum.prototype.tapSkillUnseen = function() {
   if (!this.skillAutoTap || this.noSkillLastFeverSec > 0 || SkillsWithLeadIn.indexOf(this.skillType) < 0
@@ -1122,8 +1124,10 @@ Tsum.prototype.settle = function(ms) {
 // Did one of those taps set the skill off? The game darkens the timer for the
 // first two seconds of a skill. It may do so again at the end of it, but by then
 // no tap has been made since. The ring around the button says nothing: tsums
-// cleared just before the tap go on filling it. Three points on the right, as
-// the praise for a long chain can cover one or two of them.
+// cleared just before the tap go on filling it. The praise for a long chain can
+// cover all three points on the right, so the left has to be dark too. In the
+// blue light of the last seconds the left read up to 343 after a skill and 358
+// under such praise (21 recorded rounds).
 Tsum.prototype.skillWentOff = function(img) {
   var that = this;
   function isDark(xy, limit) {
@@ -1131,7 +1135,7 @@ Tsum.prototype.skillWentOff = function(img) {
     return c.r + c.g + c.b < limit;
   }
   return this.skillTappedAt > this.skillFiredAt && this.frameIsPlaying && this.frameSkill !== 'active'
-    && isDark(Button.gameTimerLeft, 340)
+    && isDark(Button.gameTimerLeft, 350)
     && Button.gameTimerRight.every(function(xy) { return isDark(xy, 270); });
 };
 
@@ -1708,9 +1712,9 @@ Tsum.prototype.useSkill = function(board, seen, tappedAt) {
       }
     }
   } else if (this.skillType === 'block_marie_s' || this.skillType === 'block_missbunny_s' || this.skillType === 'block_rabbit_s') {
-    this.clearAllBubbles(2000 - played, 50);
+    this.clearAllBubbles(2000, 50);
   } else if(this.skillType === 'block_moana_s') {
-    this.clearAllBubbles(2500 - played, 50);
+    this.clearAllBubbles(2500, 50);
   } else if(this.skillType === 'block_mickeyh2015_s') {
     this.clearAllBubbles(1500, 50);
   } else if(this.skillType === 'block_snowwhite_s') {
@@ -1720,7 +1724,7 @@ Tsum.prototype.useSkill = function(board, seen, tappedAt) {
     this.sleep(1500);
     this.useCinderellaSkill(board);
   } else if(this.skillType === 'block_woody2_s'){
-    this.sleep(Math.max(0, 1800 - played));
+    this.sleep(1800);
     this.tapDown({x: 540, y: 960}, 20);
     this.moveTo({x: 980, y: 960}, 20);
     this.sleep(50);
@@ -1733,7 +1737,7 @@ Tsum.prototype.useSkill = function(board, seen, tappedAt) {
     this.tapUp({x: 980, y: 960}, 20);
   } else if (this.skillType === 'block_cabbage_mickey_s') {
     // wait for all cabbages being placed
-    this.sleep(Math.max(0, 3300 - played));
+    this.sleep(3300);
     // find mickey in cabbage
     var colorMickeyFace = {r: 245, g: 225, b: 210};
     var startTime = Date.now();
