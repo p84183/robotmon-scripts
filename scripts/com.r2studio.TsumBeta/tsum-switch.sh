@@ -1,11 +1,13 @@
 #!/system/bin/sh
-# Tsum Tsum / LINE account switcher for rooted Android (v4).
+# Tsum Tsum / LINE account switcher for rooted Android (v5).
 # Usage (as root):
 #   tsum-switch.sh save <name>     save current account as <name>
 #   tsum-switch.sh switch <name>   switch to saved account <name>
 #   tsum-switch.sh list            list saved accounts
 #   tsum-switch.sh current         show current account name
 #
+# v5: every mv in switch/recover is checked; failure rolls back or
+#     keeps the switching marker. Leftover .tsum-stash-* blocks switch.
 # v4: switch copies target to temp first, renames only after copy
 #     succeeds, marker shows switching state (save/switch refuse then,
 #     use recover), restorecon -RFD with label check.
@@ -97,6 +99,11 @@ switch_profile() {
   [ -d "$BASE/$1" ] || { echo "no such profile: $1"; exit 1; }
   require_pkgs "$BASE/$1/data"
   require_pkgs /data/data
+  for p in $PKGS; do
+    for root in /data/data /data/user_de/0; do
+      [ -e "$root/.tsum-stash-$p" ] && { echo "leftover stash $root/.tsum-stash-$p; run recover first"; exit 1; }
+    done
+  done
   cur=$(cat "$MARKER" 2>/dev/null)
   [ "$cur" = "$1" ] && { echo "already on: $1"; exit 0; }
   [ -n "$cur" ] || { echo "current account unknown; run 'save <name>' first so live data is kept"; exit 1; }
@@ -122,8 +129,12 @@ switch_profile() {
     for pair in "data:/data/data" "user_de:/data/user_de/0"; do
       sub=${pair%%:*}; root=${pair##*:}
       rm -rf "$root/.tsum-stash-$p"
-      [ -d "$root/$p" ] && mv "$root/$p" "$root/.tsum-stash-$p"
-      [ -d "$root/.tsum-tmp-$p" ] && mv "$root/.tsum-tmp-$p" "$root/$p"
+      if [ -d "$root/$p" ]; then
+        mv "$root/$p" "$root/.tsum-stash-$p" || { echo "rename live failed: $root/$p; rolling back"; rollback_switch "$cur"; exit 1; }
+      fi
+      if [ -d "$root/.tsum-tmp-$p" ]; then
+        mv "$root/.tsum-tmp-$p" "$root/$p" || { echo "rename temp failed: $root/$p; rolling back"; rollback_switch "$cur"; exit 1; }
+      fi
     done
     restorecon -RFD "/data/data/$p" "/data/user_de/0/$p" 2>/dev/null
   done
@@ -142,7 +153,7 @@ switch_profile() {
       if [ -d "$root/.tsum-stash-$p" ]; then
         mkdir -p "$BASE/$cur/$sub"
         rm -rf "$BASE/$cur/$sub/$p"
-        mv "$root/.tsum-stash-$p" "$BASE/$cur/$sub/$p" || { echo "stash failed: $root/$p"; exit 1; }
+        mv "$root/.tsum-stash-$p" "$BASE/$cur/$sub/$p" || { echo "stash failed: $root/$p; marker kept, run recover"; exit 1; }
       fi
     done
   done
@@ -156,7 +167,7 @@ rollback_switch() {
       rm -rf "$root/.tsum-tmp-$p"
       if [ -d "$root/.tsum-stash-$p" ]; then
         rm -rf "$root/$p"
-        mv "$root/.tsum-stash-$p" "$root/$p"
+        mv "$root/.tsum-stash-$p" "$root/$p" || echo "rollback rename failed: $root/$p"
       fi
     done
     restorecon -RFD "/data/data/$p" "/data/user_de/0/$p" 2>/dev/null
@@ -183,7 +194,7 @@ recover_switch() {
           if [ -d "$root/.tsum-stash-$p" ]; then
             mkdir -p "$BASE/$cur/$sub"
             rm -rf "$BASE/$cur/$sub/$p"
-            mv "$root/.tsum-stash-$p" "$BASE/$cur/$sub/$p"
+            mv "$root/.tsum-stash-$p" "$BASE/$cur/$sub/$p" || { echo "recover stash failed: $root/$p; marker kept"; exit 1; }
           fi
         done
       done

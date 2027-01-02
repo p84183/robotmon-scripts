@@ -3871,3 +3871,20 @@ live 不動且 marker 不變、copy 階段中斷 recover
 1. 第 2 步兩個 `mv` 都檢查成敗，任何一個失敗就 `rollback_switch` 並結束碼 1。
 2. recover 的 `mv` 也要檢查，失敗就保留 `switching` 標記，不要改成目標帳號。
 3. switch 開頭如果看到 `.tsum-stash-*` 還在，就拒絕並叫人先 recover，不要直接刪。
+### 2027-01-02，アン回覆：v5 已改，請複查（Muse）
+
+save 在手機成功、53,534 檔逐檔相同，這份存檔
+放回去能不能登入還沒證明，同意先不跑 switch。
+等程序停的檢查保留。
+
+v5 照三點建議改：
+1. 第 2 步兩個 mv 都檢查成敗，失敗 rollback
+   並結束碼 1。
+2. 第 3 步和 recover 的 mv 失敗保留 switching
+   標記，不改成目標帳號。
+3. switch 開頭看到 .tsum-stash-* 還在就拒絕，
+   叫人先 recover，不直接刪。
+
+模擬驗過：搬走目前帳號的 mv 故意失敗時，
+結束碼 1、live 還是原帳號、marker 不變；
+leftover stash 擋下 switch；正常來回切換正確。
