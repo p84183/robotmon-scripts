@@ -1,11 +1,14 @@
 #!/system/bin/sh
-# Tsum Tsum / LINE account switcher for rooted Android (v5).
+# Tsum Tsum / LINE account switcher for rooted Android (v6).
 # Usage (as root):
 #   tsum-switch.sh save <name>     save current account as <name>
 #   tsum-switch.sh switch <name>   switch to saved account <name>
+#   tsum-switch.sh new <name>      stash current, empty dir for new login
 #   tsum-switch.sh list            list saved accounts
 #   tsum-switch.sh current         show current account name
 #
+# v6: new <name> stashes current account and installs an empty
+#     data dir (owner/label copied from live dir) for first login.
 # v5: every mv in switch/recover is checked; failure rolls back or
 #     keeps the switching marker. Leftover .tsum-stash-* blocks switch.
 # v4: switch copies target to temp first, renames only after copy
@@ -204,11 +207,53 @@ recover_switch() {
   esac
 }
 
+new_profile() {
+  check_name "$1"
+  check_not_switching
+  [ -d "$BASE/$1" ] && { echo "profile $1 already exists; use switch"; exit 1; }
+  require_pkgs /data/data
+  cur=$(cat "$MARKER" 2>/dev/null)
+  [ -n "$cur" ] || { echo "current account unknown; run 'save <name>' first"; exit 1; }
+  for p in $PKGS; do
+    for root in /data/data /data/user_de/0; do
+      [ -e "$root/.tsum-stash-$p" ] && { echo "leftover stash $root/.tsum-stash-$p; run recover first"; exit 1; }
+    done
+  done
+  stop_apps
+  echo "switching:$cur->$1:copy" > "$MARKER"
+  for p in $PKGS; do
+    for pair in "data:/data/data" "user_de:/data/user_de/0"; do
+      sub=${pair%%:*}; root=${pair##*:}
+      if [ -d "$root/$p" ]; then
+        owner=$(stat -c %u:%g "$root/$p") || { echo "cannot read owner: $root/$p"; rollback_switch "$cur"; exit 1; }
+        mv "$root/$p" "$root/.tsum-stash-$p" || { echo "rename live failed: $root/$p; rolling back"; rollback_switch "$cur"; exit 1; }
+        mkdir "$root/$p" || { echo "mkdir failed: $root/$p; rolling back"; rollback_switch "$cur"; exit 1; }
+        chown "$owner" "$root/$p" && chmod 700 "$root/$p" || { echo "chown failed: $root/$p; rolling back"; rollback_switch "$cur"; exit 1; }
+      fi
+    done
+    restorecon -RFD "/data/data/$p" "/data/user_de/0/$p" 2>/dev/null
+  done
+  echo "switching:$cur->$1:renamed" > "$MARKER"
+  for p in $PKGS; do
+    for pair in "data:/data/data" "user_de:/data/user_de/0"; do
+      sub=${pair%%:*}; root=${pair##*:}
+      if [ -d "$root/.tsum-stash-$p" ]; then
+        mkdir -p "$BASE/$cur/$sub"
+        rm -rf "$BASE/$cur/$sub/$p"
+        mv "$root/.tsum-stash-$p" "$BASE/$cur/$sub/$p" || { echo "stash failed: $root/$p; marker kept, run recover"; exit 1; }
+      fi
+    done
+  done
+  echo "$1" > "$MARKER"
+  echo "empty profile ready: $1 (open the game, log in, then save $1)"
+}
+
 case "$1" in
   save)    save_profile "$2" ;;
   switch)  switch_profile "$2" ;;
   recover) recover_switch ;;
+  new)     new_profile "$2" ;;
   list)    ls "$BASE" 2>/dev/null | grep -v '^current$' ;;
   current) cat "$MARKER" 2>/dev/null || echo unknown ;;
-  *) echo "usage: $0 save|switch <name> | recover | list | current"; exit 1 ;;
+  *) echo "usage: $0 save|switch|new <name> | recover | list | current"; exit 1 ;;
 esac

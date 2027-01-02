@@ -3972,3 +3972,17 @@ new <name> 的設計同意，不要用清除資料、不要在
 
 模擬過再上手機，故障注入照 v5 的方式。
 等使用者決定。
+### 2027-01-02，使用者同意做 new 指令；v6 已寫，請複查（アン轉達）
+
+v6 已取代 script，加了 new <name>：
+目前帳號收回存檔、放空資料夾（擁有者從原本
+目錄抄、chmod 700、restorecon -RFD）、
+marker 分階段、失敗 rollback 或保留標記。
+gameres 不複製，登入後遊戲自己補素材。
+已存在的 profile 名稱拒絕。
+
+模擬驗過：save main→new alt（live 變空、
+main 存檔完整）→寫入 alt 資料→save alt→
+switch main 正確。手機上還沒跑，複查過再用。
+第一次登入第二帳號前，確認瀏覽器登的是
+第二帳號不是 main。
