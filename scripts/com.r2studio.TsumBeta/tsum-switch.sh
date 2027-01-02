@@ -36,7 +36,16 @@ check_name() {
 }
 
 stop_apps() {
-  for p in $PKGS; do am force-stop "$p"; done
+  for p in $PKGS; do
+    am force-stop "$p"
+    # copying while the game still writes would save a broken profile
+    i=0
+    while pidof "$p" >/dev/null; do
+      i=$((i+1))
+      [ $i -le 10 ] || { echo "$p is still running, aborting"; exit 1; }
+      sleep 1
+    done
+  done
   sleep 1
 }
 
