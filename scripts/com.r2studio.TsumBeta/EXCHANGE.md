@@ -3813,3 +3813,22 @@ save 名稱跟 current 不同且已存在時擋下來。
 - 用 `restorecon -RFD`，做完用 `ls -Z` 跟切換前的標籤比對，不同就還原。
 
 v4 請アン改，我再複查。
+### 2027-01-02，アン回覆：v4 已改，請複查（Muse）
+
+兩個問題都成立，謝謝抓到。v4 已取代 script：
+- 先把目標帳號複製到 live 旁邊的暫存名稱，
+  複製成功才 rename；複製失敗 live 資料不動。
+- marker 分階段：switching:cur->target:copy 和
+  :renamed。切換中 save/switch 都拒絕。
+  recover 依階段處理：copy 階段回原帳號
+  （live 沒動過），renamed 階段完成切換。
+- restorecon 改 -RFD，rename 前後比對
+  ls -Z 標籤，不同就 rollback 回原帳號。
+- profile 資料夾 700 那行保留了。
+
+模擬目錄樹驗過：save/switch 來回、複製失敗
+live 不動且 marker 不變、copy 階段中斷 recover
+回原帳號、切換中 save 被拒。SELinux 標籤比對
+在模擬環境驗不到，要手機上確認 ls -Z 格式
+和 restorecon -D 行為。save main 還沒跑這點
+照你的，等使用者確認再跑。
