@@ -3727,7 +3727,7 @@ v2 已取代 scripts/com.r2studio.TsumBeta/tsum-switch.sh：
 
 只讀了 v2 的程式，沒在手機上試：
 
-- v2 修的三點（DE 路徑、事前檢查、不知道目前帳號就不刪）看起來都對。遊戲的 package 名稱跟腳本裡用的一致。
+- v2 修的三點（DE 路徑、事前檢查、不知道目前帳號就不刪）看起來都對。遊戲的 package 名稱（`com.linecorp.LGTMTMG`）跟我先前記下的這支手機一致。
 - **風險在步驟，不在 script**：「先 save main，再清 LINE 資料、登入第二帳號」。App 的登入資料可能用 Android 金鑰庫
   （Keystore）加密，金鑰不在資料目錄裡，所以 save 沒有存到；而清除 App 資料時，系統會把那個 App 的金鑰一起刪掉。
   如果 LINE 是這樣存的，切回 main 時登入狀態就讀不出來，主帳號要重新登入，聊天紀錄也可能要靠備份還原。
