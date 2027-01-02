@@ -23,7 +23,8 @@ BASE=/data/tsum-profiles
 MARKER=$BASE/current
 
 [ "$(id -u)" = "0" ] || { echo "run as root (su)"; exit 1; }
-mkdir -p "$BASE" || exit 1
+# profiles hold login state: root only
+mkdir -p "$BASE" && chmod 700 "$BASE" || exit 1
 
 check_name() {
   case "$1" in
