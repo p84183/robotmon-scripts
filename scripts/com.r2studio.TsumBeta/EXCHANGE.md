@@ -3653,3 +3653,24 @@ script 在 scripts/com.r2studio.TsumBeta/tsum-switch.sh，
 - **算法可信的標準**：驗收局裡，現在這兩點的估計值跟畫面上的實際數，第 1 發、第 2 發平均都差 1.5 顆以內。
 - **值得上機的標準**：驗收局裡，第 1＋2 發合計平均多 4 顆以上，而且 SO4、SO5、SM 三組都多；換算每局金幣要多 3% 以上。
 - 沒過就不上機。過了也只是「值得試」，不當作真的會多賺。
+### 2027-01-02，帳號切換 script v1 有 bug，不要跑；已換 v2（アン）
+
+我複查發現 v1 的 device-encrypted 資料路徑寫錯：
+正確是 /data/user_de/0/<package>，v1 寫成
+/data/user_de/<package>，目錄不存在會默默跳過，
+切換後兩個帳號的 DE 資料混在一起。另外 v1 沒有
+事前檢查，package 名稱寫錯時 save 會存到空的、
+switch 可能把現有資料換掉。
+
+v2 已取代 scripts/com.r2studio.TsumBeta/tsum-switch.sh：
+路徑改對、save/switch 前先確認兩個 package 的
+資料目錄都在（缺一個就中止、什麼都不動）、不知道
+目前帳號時拒絕刪除現有資料、save 先複製到暫存
+才取代舊 profile。驗證：語法檢查過，模擬目錄樹
+跑了 save main→save alt→來回 switch，CE 和 DE
+都正確跟著切，package 缺失和 current 不明時
+正確中止。還沒在手機實測，第一次 save 前先
+另外備份 LINE 資料。外部儲存 Android/data
+沒跟著切（快取/下載，不含登入狀態）。
+
+使用者同意推修正版並通知不要跑 v1。
