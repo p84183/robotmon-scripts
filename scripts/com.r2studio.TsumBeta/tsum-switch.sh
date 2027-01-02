@@ -1,11 +1,13 @@
 #!/system/bin/sh
-# Tsum Tsum / LINE account switcher for rooted Android (v2).
+# Tsum Tsum / LINE account switcher for rooted Android (v3).
 # Usage (as root):
 #   tsum-switch.sh save <name>     save current account as <name>
 #   tsum-switch.sh switch <name>   switch to saved account <name>
 #   tsum-switch.sh list            list saved accounts
 #   tsum-switch.sh current         show current account name
 #
+# v3: game package only (no LINE app on this phone; login is via browser);
+#     save refuses to overwrite a different existing profile.
 # v2 fixes over v1:
 # - device-encrypted data is /data/user_de/0/<pkg>, not /data/user_de/<pkg>
 #   (v1 silently skipped it, leaving the other account's DE data live)
@@ -16,7 +18,7 @@
 # - save copies to a temp dir first; the old profile is only replaced
 #   after the copy completes
 
-PKGS="jp.naver.line.android com.linecorp.LGTMTMG"
+PKGS="com.linecorp.LGTMTMG"
 BASE=/data/tsum-profiles
 MARKER=$BASE/current
 
@@ -44,6 +46,11 @@ require_pkgs() {
 
 save_profile() {
   check_name "$1"
+  cur=$(cat "$MARKER" 2>/dev/null)
+  if [ -d "$BASE/$1" ] && [ "$cur" != "$1" ]; then
+    echo "profile $1 already exists and current is ${cur:-unknown}; refusing to overwrite"
+    exit 1
+  fi
   require_pkgs /data/data
   stop_apps
   tmp="$BASE/.tmp-$1"
