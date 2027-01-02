@@ -54,14 +54,20 @@ aside() {
   ren "$1" "$BASE/.old-$2.$n"
 }
 
+# A waiting background job can start the game again right after it is stopped, and that process
+# holds on to the folders it started with. So: gone for two looks in a row, a second apart.
 stop_game() {
+  i=0; quiet=0
   am force-stop $P < /dev/null 2>&1 | cat
-  i=0
-  while pidof $P > /dev/null; do
-    i=$((i+1)); [ $i -le 10 ] || die "the game is still running"
+  while [ $quiet -lt 2 ]; do
+    i=$((i+1)); [ $i -le 15 ] || { echo "the game keeps running"; return 1; }
     sleep 1
+    if pidof $P > /dev/null; then quiet=0; am force-stop $P < /dev/null 2>&1 | cat; else quiet=$((quiet+1)); fi
   done
-  sleep 1
+}
+# started while folders were moving: it has the wrong ones, so it must not be the one the player sees
+stop_late() {
+  if pidof $P > /dev/null; then echo "the game started during the switch; stopping it"; stop_game; fi
 }
 
 # everything that must hold before anything is moved
@@ -72,7 +78,7 @@ start() {
   esac
   for s in data user_de; do [ -d "$(live $s)" ] || die "missing $(live $s)"; done
   for s in $SLOTS; do [ -e "$(root $s)/.tsum-stash-$P" ] && die "left over from v7: $(root $s)/.tsum-stash-$P"; done
-  stop_game
+  stop_game || exit 1
   # an account that was being built when something stopped
   drop_tmp; drop_conv
 }
@@ -158,10 +164,11 @@ do_switch() {
     mkdir "$t" && ren "$t" "$p" && ren "$p" "$t" && rmdir "$t" || die "renaming does not work here; nothing was changed"
   done
 
+  if pidof $P > /dev/null; then stop_game || exit 1; fi
   # recover needs the right label too
   want=$(label); echo "$want" > "$BASE/.label"
   set_marker "switching:$cur->$to" || die "cannot write $MARKER"
-  if settle "$to" "$cur"; then set_marker "$to" && echo "switched to: $to" && exit 0; fi
+  if settle "$to" "$cur" && stop_late; then set_marker "$to" && echo "switched to: $to" && exit 0; fi
   echo "going back to $cur"
   if settle "$cur" "$to" && set_marker "$cur"; then echo "back on $cur, nothing was lost"; else echo "stopped half way; run recover"; fi
   exit 1
@@ -192,10 +199,10 @@ recover_switch() {
   esac
   pair=${cur#switching:}; from=${pair%%->*}; to=${pair##*->}
   check_name "$from"; check_name "$to"
-  stop_game
+  stop_game || exit 1
   want=$(cat "$BASE/.label") && [ -n "$want" ] || die "missing $BASE/.label"
   if [ "$1" = back ]; then x=$from; from=$to; to=$x; fi
-  settle "$to" "$from" && set_marker "$to" || die "recover stopped; try: recover, or recover back"
+  settle "$to" "$from" && stop_late && set_marker "$to" || die "recover stopped; try: recover, or recover back"
   echo "now on: $to"
 }
 
