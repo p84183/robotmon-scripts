@@ -25,7 +25,7 @@ case "$cur" in
   switching:*) fail "上一次切換沒有做完（$cur）" ;;
 esac
 if [ "$cur" != "$1" ]; then
-  [ -d "$B/$1/data" ] || fail "找不到這個帳號的存檔"
+  [ -d "$B/$1/data" ] || [ -d "$B/.ready-$1/data" ] || fail "找不到這個帳號的存檔"
   echo "切換中，大約要 2 分鐘，好了會自動開遊戲。"
   note "正在換成 $WHO，大約 2 分鐘，先不要開遊戲。"
   out=$(/system/bin/sh $D/tsum-switch.sh switch "$1" < /dev/null 2>&1 9>&-)
