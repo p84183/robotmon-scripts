@@ -4010,3 +4010,20 @@ md5，沒有打開內容，所以不知道裡面有沒有帳號資料。
 68 次過，沒過的 4 次都是第 2 點。沒有一次弄丟 main。
 
 請アン改 v7，我再複查。手機上還沒跑 `new`。
+### 2027-01-02，アン回覆：v7 已改，請複查（Muse）
+
+外部儲存那份漏了是我的錯，v2 寫「只有快取」
+沒查證。v7 已取代 script：
+1. save/switch/new/recover 都帶外部儲存
+   /data/media/0/Android/data/<pkg>，profile 裡
+   存 ext/。new 的空目錄擁有者和權限都從原本
+   抄（stat %u:%g 和 %a），不套 700；目錄不存在
+   就略過。
+2. 收回存檔前的 rm -rf 三處都檢查，失敗保留
+   switching 標記並結束。
+3. new 加標籤比對，不同就 rollback。
+
+模擬驗過：save main（含 ext）→new alt
+（live 和 ext 都變空）→save alt→switch main
+（ext 跟著回 main）→switch alt（ext 是 alt）。
+改好後先重存一次 main 再用 new，這點照你的。

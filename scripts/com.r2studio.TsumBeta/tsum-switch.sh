@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# Tsum Tsum / LINE account switcher for rooted Android (v6).
+# Tsum Tsum / LINE account switcher for rooted Android (v7).
 # Usage (as root):
 #   tsum-switch.sh save <name>     save current account as <name>
 #   tsum-switch.sh switch <name>   switch to saved account <name>
@@ -7,6 +7,8 @@
 #   tsum-switch.sh list            list saved accounts
 #   tsum-switch.sh current         show current account name
 #
+# v7: external storage dir (/data/media/0/Android/data/<pkg>) is
+#     saved/switched too; rm -rf failures keep marker; new checks label.
 # v6: new <name> stashes current account and installs an empty
 #     data dir (owner/label copied from live dir) for first login.
 # v5: every mv in switch/recover is checked; failure rolls back or
@@ -81,7 +83,7 @@ save_profile() {
   tmp="$BASE/.tmp-$1"
   rm -rf "$tmp"
   for p in $PKGS; do
-    for pair in "data:/data/data" "user_de:/data/user_de/0"; do
+    for pair in "data:/data/data" "user_de:/data/user_de/0" "ext:/data/media/0/Android/data"; do
       sub=${pair%%:*}; root=${pair##*:}
       if [ -d "$root/$p" ]; then
         mkdir -p "$tmp/$sub"
@@ -103,7 +105,7 @@ switch_profile() {
   require_pkgs "$BASE/$1/data"
   require_pkgs /data/data
   for p in $PKGS; do
-    for root in /data/data /data/user_de/0; do
+    for root in /data/data /data/user_de/0 /data/media/0/Android/data; do
       [ -e "$root/.tsum-stash-$p" ] && { echo "leftover stash $root/.tsum-stash-$p; run recover first"; exit 1; }
     done
   done
@@ -113,13 +115,13 @@ switch_profile() {
   stop_apps
   # 1. copy target to temp names next to live dirs; live data untouched
   for p in $PKGS; do
-    for pair in "data:/data/data" "user_de:/data/user_de/0"; do
+    for pair in "data:/data/data" "user_de:/data/user_de/0" "ext:/data/media/0/Android/data"; do
       sub=${pair%%:*}; root=${pair##*:}
       rm -rf "$root/.tsum-tmp-$p"
       if [ -d "$BASE/$1/$sub/$p" ]; then
         cp -a "$BASE/$1/$sub/$p" "$root/.tsum-tmp-$p" || {
           echo "copy failed: $root/$p (live data untouched)"
-          for q in $PKGS; do rm -rf "/data/data/.tsum-tmp-$q" "/data/user_de/0/.tsum-tmp-$q"; done
+          for q in $PKGS; do rm -rf "/data/data/.tsum-tmp-$q" "/data/user_de/0/.tsum-tmp-$q" "/data/media/0/Android/data/.tsum-tmp-$q"; done
           exit 1
         }
       fi
@@ -129,7 +131,7 @@ switch_profile() {
   echo "switching:$cur->$1:copy" > "$MARKER"
   # 2. rename live -> stash, temp -> live
   for p in $PKGS; do
-    for pair in "data:/data/data" "user_de:/data/user_de/0"; do
+    for pair in "data:/data/data" "user_de:/data/user_de/0" "ext:/data/media/0/Android/data"; do
       sub=${pair%%:*}; root=${pair##*:}
       rm -rf "$root/.tsum-stash-$p"
       if [ -d "$root/$p" ]; then
@@ -139,7 +141,7 @@ switch_profile() {
         mv "$root/.tsum-tmp-$p" "$root/$p" || { echo "rename temp failed: $root/$p; rolling back"; rollback_switch "$cur"; exit 1; }
       fi
     done
-    restorecon -RFD "/data/data/$p" "/data/user_de/0/$p" 2>/dev/null
+    restorecon -RFD "/data/data/$p" "/data/user_de/0/$p" "/data/media/0/Android/data/$p" 2>/dev/null
   done
   label_after=$(ls -Zd "/data/data/$PKGS" 2>/dev/null | awk '{print $1}')
   if [ -n "$label_before" ] && [ "$label_before" != "$label_after" ]; then
@@ -151,11 +153,11 @@ switch_profile() {
   echo "switching:$cur->$1:renamed" > "$MARKER"
   # 3. stash becomes cur profile
   for p in $PKGS; do
-    for pair in "data:/data/data" "user_de:/data/user_de/0"; do
+    for pair in "data:/data/data" "user_de:/data/user_de/0" "ext:/data/media/0/Android/data"; do
       sub=${pair%%:*}; root=${pair##*:}
       if [ -d "$root/.tsum-stash-$p" ]; then
         mkdir -p "$BASE/$cur/$sub"
-        rm -rf "$BASE/$cur/$sub/$p"
+        rm -rf "$BASE/$cur/$sub/$p" || { echo "rm old profile failed: $sub/$p; marker kept, run recover"; exit 1; }
         mv "$root/.tsum-stash-$p" "$BASE/$cur/$sub/$p" || { echo "stash failed: $root/$p; marker kept, run recover"; exit 1; }
       fi
     done
@@ -166,14 +168,14 @@ switch_profile() {
 
 rollback_switch() {
   for p in $PKGS; do
-    for root in /data/data /data/user_de/0; do
+    for root in /data/data /data/user_de/0 /data/media/0/Android/data; do
       rm -rf "$root/.tsum-tmp-$p"
       if [ -d "$root/.tsum-stash-$p" ]; then
         rm -rf "$root/$p"
         mv "$root/.tsum-stash-$p" "$root/$p" || echo "rollback rename failed: $root/$p"
       fi
     done
-    restorecon -RFD "/data/data/$p" "/data/user_de/0/$p" 2>/dev/null
+    restorecon -RFD "/data/data/$p" "/data/user_de/0/$p" "/data/media/0/Android/data/$p" 2>/dev/null
   done
   echo "$1" > "$MARKER"
 }
@@ -192,11 +194,11 @@ recover_switch() {
       echo "interrupted after rename; finishing switch to: $target"
       stop_apps
       for p in $PKGS; do
-        for pair in "data:/data/data" "user_de:/data/user_de/0"; do
+        for pair in "data:/data/data" "user_de:/data/user_de/0" "ext:/data/media/0/Android/data"; do
           sub=${pair%%:*}; root=${pair##*:}
           if [ -d "$root/.tsum-stash-$p" ]; then
             mkdir -p "$BASE/$cur/$sub"
-            rm -rf "$BASE/$cur/$sub/$p"
+            rm -rf "$BASE/$cur/$sub/$p" || { echo "recover rm failed: $sub/$p; marker kept"; exit 1; }
             mv "$root/.tsum-stash-$p" "$BASE/$cur/$sub/$p" || { echo "recover stash failed: $root/$p; marker kept"; exit 1; }
           fi
         done
@@ -215,31 +217,39 @@ new_profile() {
   cur=$(cat "$MARKER" 2>/dev/null)
   [ -n "$cur" ] || { echo "current account unknown; run 'save <name>' first"; exit 1; }
   for p in $PKGS; do
-    for root in /data/data /data/user_de/0; do
+    for root in /data/data /data/user_de/0 /data/media/0/Android/data; do
       [ -e "$root/.tsum-stash-$p" ] && { echo "leftover stash $root/.tsum-stash-$p; run recover first"; exit 1; }
     done
   done
   stop_apps
+  label_before=$(ls -Zd "/data/data/$PKGS" 2>/dev/null | awk '{print $1}')
   echo "switching:$cur->$1:copy" > "$MARKER"
   for p in $PKGS; do
-    for pair in "data:/data/data" "user_de:/data/user_de/0"; do
+    for pair in "data:/data/data" "user_de:/data/user_de/0" "ext:/data/media/0/Android/data"; do
       sub=${pair%%:*}; root=${pair##*:}
       if [ -d "$root/$p" ]; then
         owner=$(stat -c %u:%g "$root/$p") || { echo "cannot read owner: $root/$p"; rollback_switch "$cur"; exit 1; }
+        mode=$(stat -c %a "$root/$p") || { echo "cannot read mode: $root/$p"; rollback_switch "$cur"; exit 1; }
         mv "$root/$p" "$root/.tsum-stash-$p" || { echo "rename live failed: $root/$p; rolling back"; rollback_switch "$cur"; exit 1; }
         mkdir "$root/$p" || { echo "mkdir failed: $root/$p; rolling back"; rollback_switch "$cur"; exit 1; }
-        chown "$owner" "$root/$p" && chmod 700 "$root/$p" || { echo "chown failed: $root/$p; rolling back"; rollback_switch "$cur"; exit 1; }
+        chown "$owner" "$root/$p" && chmod "$mode" "$root/$p" || { echo "chown failed: $root/$p; rolling back"; rollback_switch "$cur"; exit 1; }
       fi
     done
-    restorecon -RFD "/data/data/$p" "/data/user_de/0/$p" 2>/dev/null
+    restorecon -RFD "/data/data/$p" "/data/user_de/0/$p" "/data/media/0/Android/data/$p" 2>/dev/null
   done
+  label_after=$(ls -Zd "/data/data/$PKGS" 2>/dev/null | awk '{print $1}')
+  if [ -n "$label_before" ] && [ "$label_before" != "$label_after" ]; then
+    echo "SELinux label changed ($label_before -> $label_after); rolling back"
+    rollback_switch "$cur"
+    exit 1
+  fi
   echo "switching:$cur->$1:renamed" > "$MARKER"
   for p in $PKGS; do
-    for pair in "data:/data/data" "user_de:/data/user_de/0"; do
+    for pair in "data:/data/data" "user_de:/data/user_de/0" "ext:/data/media/0/Android/data"; do
       sub=${pair%%:*}; root=${pair##*:}
       if [ -d "$root/.tsum-stash-$p" ]; then
         mkdir -p "$BASE/$cur/$sub"
-        rm -rf "$BASE/$cur/$sub/$p"
+        rm -rf "$BASE/$cur/$sub/$p" || { echo "rm old profile failed: $sub/$p; marker kept, run recover"; exit 1; }
         mv "$root/.tsum-stash-$p" "$BASE/$cur/$sub/$p" || { echo "stash failed: $root/$p; marker kept, run recover"; exit 1; }
       fi
     done
